@@ -166,11 +166,7 @@ fun RiffStudioScreen(
                                 onGuitarChange = viewModel::setGuitarKnob,
                                 onGuitarMute = viewModel::toggleGuitarMute,
                                 onDriveChange = viewModel::setDriveKnob,
-                                onDriveMute = viewModel::toggleDriveMute,
-                                onToneChange = viewModel::setToneKnob,
-                                onToneMute = viewModel::toggleToneMute,
-                                onClickKnobChange = viewModel::setClickKnob,
-                                onClickKnobMute = viewModel::toggleClickMute
+                                onDriveMute = viewModel::toggleDriveMute
                             )
                         }
                     }
@@ -184,6 +180,10 @@ fun RiffStudioScreen(
                         val selectedStr = if (isSelectedBar) state.cursor.stringIndex else -1
                         val playheadEv = if (state.playingBarIndex == barIndex) state.playingEventIndex else -1
 
+                        val selectedRange = state.selectionRange
+                            ?.takeIf { it.barIndex == barIndex }
+                            ?.let { it.minIndex..it.maxIndex }
+
                         TablatureBarCard(
                             barIndex = barIndex,
                             bar = bar,
@@ -191,17 +191,20 @@ fun RiffStudioScreen(
                             strings = strings,
                             selectedEventIndex = selectedEv,
                             selectedStringIndex = selectedStr,
+                            selectedEventRange = selectedRange,
                             playingEventIndex = playheadEv,
                             canDeleteBar = state.bars.size > 1,
                             onTimeSignatureChange = { viewModel.setBarTimeSignature(barIndex, it) },
                             onGridModeChange = { viewModel.setBarGridMode(barIndex, it) },
                             onFillRests = { viewModel.fillBarWithRests(barIndex) },
                             onTrimToMeter = { viewModel.trimBarToMeter(barIndex) },
-                            onCopyBar = { viewModel.copyBar(barIndex) },
                             onClearBar = { viewModel.clearBar(barIndex) },
                             onDeleteBar = { viewModel.removeBar(barIndex) },
                             onCellClick = { eventIdx, strIdx ->
                                 viewModel.selectCell(barIndex, eventIdx, strIdx)
+                            },
+                            onCellLongClick = { eventIdx, strIdx ->
+                                viewModel.startSelectionAtCell(barIndex, eventIdx, strIdx)
                             }
                         )
                     }
@@ -228,14 +231,29 @@ fun RiffStudioScreen(
                     }
                 }
 
+                val selectedCount = state.selectionRange?.count ?: 1
                 GuitarProInputDock(
                     activeDuration = state.activeDuration,
                     currentNote = curNote,
+                    isSelecting = state.isSelecting,
+                    selectedCount = selectedCount,
+                    clipboardCount = state.clipboardEvents.size,
                     strings = strings,
                     onMoveHorizontal = viewModel::moveCursorHorizontal,
                     onMoveVertical = viewModel::moveCursorVertical,
                     onInsertSlot = viewModel::insertEventSlotAfterCursor,
                     onRemoveSlot = viewModel::removeCurrentEventSlot,
+                    onToggleSelecting = viewModel::toggleSelectionMode,
+                    onCopyNotes = {
+                        viewModel.copySelectedNotes { copiedCount ->
+                            feedbackBanner = strings.copiedToast(copiedCount)
+                        }
+                    },
+                    onPasteNotes = {
+                        viewModel.pasteCopiedNotes { pastedCount ->
+                            feedbackBanner = strings.pastedToast(pastedCount)
+                        }
+                    },
                     onSelectBaseDuration = viewModel::selectDuration,
                     onToggleDotted = viewModel::toggleDotted,
                     onToggleTriplet = viewModel::toggleTriplet,
@@ -471,7 +489,7 @@ private fun TransportHeaderPanel(
                 inverted = true,
                 minHeight = 40.dp,
                 modifier = Modifier
-                    .weight(1.1f)
+                    .weight(1.0f)
                     .testTag("play_button")
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -495,7 +513,7 @@ private fun TransportHeaderPanel(
                 inverted = state.clickEnabled,
                 minHeight = 40.dp,
                 modifier = Modifier
-                    .weight(0.85f)
+                    .weight(0.82f)
                     .testTag("click_button")
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -519,7 +537,7 @@ private fun TransportHeaderPanel(
                 inverted = state.showTonePanel,
                 minHeight = 40.dp,
                 modifier = Modifier
-                    .weight(0.85f)
+                    .weight(0.82f)
                     .testTag("tone_panel_button")
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -542,7 +560,7 @@ private fun TransportHeaderPanel(
                 selectedLabel = state.tuning.displayName,
                 items = GuitarTuning.entries.map { it to it.displayName },
                 onSelect = onSelectTuning,
-                modifier = Modifier.width(92.dp)
+                modifier = Modifier.width(104.dp)
             )
         }
 
@@ -638,54 +656,27 @@ private fun KnobsGridPanel(
     onGuitarChange: (Int) -> Unit,
     onGuitarMute: () -> Unit,
     onDriveChange: (Int) -> Unit,
-    onDriveMute: () -> Unit,
-    onToneChange: (Int) -> Unit,
-    onToneMute: () -> Unit,
-    onClickKnobChange: (Int) -> Unit,
-    onClickKnobMute: () -> Unit
+    onDriveMute: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SketchyRotaryKnobCard(
-                title = strings.knobGuitar,
-                valuePercent = state.guitarKnob.value,
-                isMuted = state.guitarKnob.isMuted,
-                onValueChange = onGuitarChange,
-                onToggleMute = onGuitarMute,
-                modifier = Modifier.weight(1f)
-            )
-            SketchyRotaryKnobCard(
-                title = strings.knobDrive,
-                valuePercent = state.driveKnob.value,
-                isMuted = state.driveKnob.isMuted,
-                onValueChange = onDriveChange,
-                onToggleMute = onDriveMute,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SketchyRotaryKnobCard(
-                title = strings.knobTone,
-                valuePercent = state.toneKnob.value,
-                isMuted = state.toneKnob.isMuted,
-                onValueChange = onToneChange,
-                onToggleMute = onToneMute,
-                modifier = Modifier.weight(1f)
-            )
-            SketchyRotaryKnobCard(
-                title = strings.knobClick,
-                valuePercent = state.clickKnob.value,
-                isMuted = state.clickKnob.isMuted,
-                onValueChange = onClickKnobChange,
-                onToggleMute = onClickKnobMute,
-                modifier = Modifier.weight(1f)
-            )
-        }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        SketchyRotaryKnobCard(
+            title = strings.knobGuitar,
+            valuePercent = state.guitarKnob.value,
+            isMuted = state.guitarKnob.isMuted,
+            onValueChange = onGuitarChange,
+            onToggleMute = onGuitarMute,
+            modifier = Modifier.weight(1f)
+        )
+        SketchyRotaryKnobCard(
+            title = strings.knobDrive,
+            valuePercent = state.driveKnob.value,
+            isMuted = state.driveKnob.isMuted,
+            onValueChange = onDriveChange,
+            onToggleMute = onDriveMute,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

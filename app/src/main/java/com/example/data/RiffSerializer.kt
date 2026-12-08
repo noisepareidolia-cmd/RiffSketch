@@ -135,7 +135,7 @@ object RiffJsonSerializer {
                 val base = BaseDuration.entries.firstOrNull { it.name == evDto.baseDurationName }
                     ?: BaseDuration.QUARTER
                 val noteMap = evDto.notes
-                    .filter { it.stringIndex in 0..5 }
+                    .filter { it.stringIndex in 0 until tuning.stringCount }
                     .associate { n ->
                         n.stringIndex to TabNote(
                             fret = n.fret.coerceIn(0, 24),

@@ -190,7 +190,7 @@ class GuitarAudioEngine {
     private var isLoopRunning = false
 
     private var audioThread: Thread? = null
-    private val voices = Array(14) { KarplusVoice() }
+    private val voices = Array(16) { KarplusVoice() }
     private var voiceCursor = 0
     private val clickVoice = ClickVoice()
     private val pendingPreviewLock = Any()
@@ -351,7 +351,7 @@ class GuitarAudioEngine {
 
                                 val eventSec = (event.duration.quarterMultiplier * (60.0 / snap.bpm.coerceIn(50, 300))).toFloat()
                                 event.notes.forEach { (stringIdx, tabNote) ->
-                                    if (!tabNote.tie) {
+                                    if (stringIdx in 0 until snap.tuning.stringCount && !tabNote.tie) {
                                         // Damp any existing note on the same physical string (except tie)
                                         voices.forEach { v ->
                                             if (v.active && v.stringIndex == stringIdx) {
@@ -384,7 +384,7 @@ class GuitarAudioEngine {
                             val beatSamples = (sampleRate * beatQuarters * (60.0 / snap.bpm.coerceIn(50, 300)))
                                 .roundToInt()
                                 .coerceAtLeast(512)
-                            if (snap.clickEnabled && !snap.clickKnob.isMuted && snap.clickKnob.value > 0) {
+                            if (snap.clickEnabled) {
                                 clickVoice.trigger(clickBeatIdx == 0, sampleRate)
                             }
                             clickBeatIdx = (clickBeatIdx + 1) % activeBar.timeSignature.numerator.coerceAtLeast(1)
@@ -401,11 +401,7 @@ class GuitarAudioEngine {
                         val (guitarOut, newLp) = processGuitarBus(rawGuitar, snap, toneLp)
                         toneLp = newLp
 
-                        val clickVol = if (snap.clickEnabled && !snap.clickKnob.isMuted) {
-                            (snap.clickKnob.value / 100f) * 0.42f
-                        } else {
-                            0f
-                        }
+                        val clickVol = if (snap.clickEnabled) 0.34f else 0f
                         val clickOut = clickVoice.nextSample() * clickVol
 
                         val mixed = (guitarOut + clickOut).coerceIn(-0.98f, 0.98f)
@@ -460,7 +456,7 @@ class GuitarAudioEngine {
         }
 
         val driveAmt = if (snap.driveKnob.isMuted) 0f else snap.driveKnob.value / 100f
-        val toneAmt = if (snap.toneKnob.isMuted) 0.35f else snap.toneKnob.value / 100f
+        val toneAmt = 0.72f
         val masterVol = (snap.guitarKnob.value / 100f) * 0.72f
 
         val preGain = 1.1f + driveAmt * driveAmt * 16.0f

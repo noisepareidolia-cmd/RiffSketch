@@ -1,7 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Icon
@@ -77,16 +78,17 @@ fun TablatureBarCard(
     strings: AppStrings,
     selectedEventIndex: Int,
     selectedStringIndex: Int,
+    selectedEventRange: IntRange? = null,
     playingEventIndex: Int,
     canDeleteBar: Boolean,
     onTimeSignatureChange: (TimeSignature) -> Unit,
     onGridModeChange: (BarGridMode) -> Unit,
     onFillRests: () -> Unit,
     onTrimToMeter: () -> Unit,
-    onCopyBar: () -> Unit,
     onClearBar: () -> Unit,
     onDeleteBar: () -> Unit,
     onCellClick: (eventIndex: Int, stringIndex: Int) -> Unit,
+    onCellLongClick: (eventIndex: Int, stringIndex: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val timeSigItems = TimeSignature.entries.map { it to it.label }
@@ -130,24 +132,6 @@ fun TablatureBarCard(
             )
 
             Spacer(modifier = Modifier.weight(1f))
-
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(32.dp)
-                    .background(PaperSurface)
-                    .sketchyBorder(doubleStroke = false)
-                    .clickable(onClick = onCopyBar)
-                    .testTag("bar_copy_button_$barIndex"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ContentCopy,
-                    contentDescription = strings.barCopy,
-                    tint = InkBlack,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
 
             Box(
                 modifier = Modifier
@@ -206,8 +190,10 @@ fun TablatureBarCard(
             tuning = tuning,
             selectedEventIndex = selectedEventIndex,
             selectedStringIndex = selectedStringIndex,
+            selectedEventRange = selectedEventRange,
             playingEventIndex = playingEventIndex,
-            onCellClick = onCellClick
+            onCellClick = onCellClick,
+            onCellLongClick = onCellLongClick
         )
     }
 }
@@ -350,23 +336,28 @@ private data class EventLayout(
     val widthDp: Dp
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GuitarProTabStaff(
     bar: TabBar,
     tuning: GuitarTuning,
     selectedEventIndex: Int,
     selectedStringIndex: Int,
+    selectedEventRange: IntRange?,
     playingEventIndex: Int,
-    onCellClick: (eventIndex: Int, stringIndex: Int) -> Unit
+    onCellClick: (eventIndex: Int, stringIndex: Int) -> Unit,
+    onCellLongClick: (eventIndex: Int, stringIndex: Int) -> Unit
 ) {
     val events = bar.events
     if (events.isEmpty()) return
 
     val textMeasurer = rememberTextMeasurer()
     val scrollState = rememberScrollState()
-    val headerGutterWidth = 51.dp
+    val tuningColWidth = 18.dp
+    val headerGutterWidth = 22.dp
+    val stringCount = tuning.stringCount
     val rowHeight = 25.dp
-    val staffHeight = rowHeight * 6
+    val staffHeight = rowHeight * stringCount
     val topAnnotHeight = 24.dp
     val stemZoneHeight = 42.dp
 
@@ -393,7 +384,7 @@ private fun GuitarProTabStaff(
         }
 
         Row(modifier = Modifier.fillMaxWidth()) {
-            // Left Guitar Pro TAB Clef & Stacked Time Signature Gutter
+            // Left Tuning Notes & Opening Barline Gutter
             Column(modifier = Modifier.width(headerGutterWidth)) {
                 Spacer(modifier = Modifier.height(topAnnotHeight))
                 Row(
@@ -401,12 +392,13 @@ private fun GuitarProTabStaff(
                         .width(headerGutterWidth)
                         .height(staffHeight)
                         .drawBehind {
-                            for (strIdx in 0 until 6) {
+                            val lineStartX = tuningColWidth.toPx()
+                            for (strIdx in 0 until stringCount) {
                                 val cy = strIdx * rowHeight.toPx() + rowHeight.toPx() / 2f
-                                val lw = (1.0f + strIdx * 0.16f).dp.toPx()
+                                val lw = (1.0f + strIdx * 0.14f).dp.toPx()
                                 drawLine(
                                     color = InkBlack.copy(alpha = 0.72f),
-                                    start = Offset(0f, cy),
+                                    start = Offset(lineStartX, cy),
                                     end = Offset(size.width, cy),
                                     strokeWidth = lw
                                 )
@@ -423,7 +415,7 @@ private fun GuitarProTabStaff(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
-                        modifier = Modifier.width(15.dp),
+                        modifier = Modifier.width(tuningColWidth),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         tuning.stringLabels.forEach { label ->
@@ -437,44 +429,11 @@ private fun GuitarProTabStaff(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold
                                     ),
-                                    color = InkMuted
+                                    color = InkBlack,
+                                    maxLines = 1
                                 )
                             }
                         }
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .width(14.dp)
-                            .background(PaperSurface.copy(alpha = 0.88f)),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        Text("T", style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold), color = InkBlack)
-                        Text("A", style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold), color = InkBlack)
-                        Text("B", style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold), color = InkBlack)
-                    }
-
-                    val tsFontSize = if (bar.timeSignature.numerator >= 10 || bar.timeSignature.denominator >= 10) 10.sp else 12.sp
-                    Column(
-                        modifier = Modifier
-                            .width(20.dp)
-                            .background(PaperSurface.copy(alpha = 0.88f)),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = bar.timeSignature.numerator.toString(),
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = tsFontSize, fontWeight = FontWeight.Bold),
-                            color = InkBlack,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = bar.timeSignature.denominator.toString(),
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = tsFontSize, fontWeight = FontWeight.Bold),
-                            color = InkBlack,
-                            maxLines = 1
-                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(stemZoneHeight))
@@ -528,7 +487,7 @@ private fun GuitarProTabStaff(
                                 strokeWidth = 2.dp.toPx()
                             )
 
-                            drawStringTechniques(layouts, xCenters, topY, rowHPx, textMeasurer)
+                            drawStringTechniques(layouts, xCenters, topY, rowHPx, stringCount, textMeasurer)
 
                             drawRhythmicNotation(
                                 layouts = layouts,
@@ -608,6 +567,7 @@ private fun GuitarProTabStaff(
                         layouts.forEach { layout ->
                             val isPlayActive = layout.index == playingEventIndex
                             val isEventSelected = layout.index == selectedEventIndex
+                            val isInSelection = selectedEventRange != null && layout.index in selectedEventRange
                             val event = layout.event
 
                             Box(
@@ -617,20 +577,52 @@ private fun GuitarProTabStaff(
                                     .background(
                                         when {
                                             isPlayActive -> PlayheadHighlight.copy(alpha = 0.85f)
+                                            isInSelection -> AccentRust.copy(alpha = 0.16f)
                                             isEventSelected -> PlayheadHighlight.copy(alpha = 0.42f)
                                             else -> Color.Transparent
                                         }
                                     )
                                     .drawBehind {
-                                        for (strIdx in 0 until 6) {
+                                        for (strIdx in 0 until stringCount) {
                                             val cy = strIdx * rowHeight.toPx() + rowHeight.toPx() / 2f
-                                            val lw = (1.0f + strIdx * 0.16f).dp.toPx()
+                                            val lw = (1.0f + strIdx * 0.14f).dp.toPx()
                                             drawLine(
                                                 color = InkBlack.copy(alpha = 0.72f),
                                                 start = Offset(0f, cy),
                                                 end = Offset(size.width, cy),
                                                 strokeWidth = lw
                                             )
+                                        }
+                                        if (isInSelection && selectedEventRange != null) {
+                                            val borderW = 1.8.dp.toPx()
+                                            drawLine(
+                                                color = AccentRust,
+                                                start = Offset(0f, 1.dp.toPx()),
+                                                end = Offset(size.width, 1.dp.toPx()),
+                                                strokeWidth = borderW
+                                            )
+                                            drawLine(
+                                                color = AccentRust,
+                                                start = Offset(0f, size.height - 1.dp.toPx()),
+                                                end = Offset(size.width, size.height - 1.dp.toPx()),
+                                                strokeWidth = borderW
+                                            )
+                                            if (layout.index == selectedEventRange.first) {
+                                                drawLine(
+                                                    color = AccentRust,
+                                                    start = Offset(1.dp.toPx(), 1.dp.toPx()),
+                                                    end = Offset(1.dp.toPx(), size.height - 1.dp.toPx()),
+                                                    strokeWidth = borderW
+                                                )
+                                            }
+                                            if (layout.index == selectedEventRange.last) {
+                                                drawLine(
+                                                    color = AccentRust,
+                                                    start = Offset(size.width - 1.dp.toPx(), 1.dp.toPx()),
+                                                    end = Offset(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()),
+                                                    strokeWidth = borderW
+                                                )
+                                            }
                                         }
                                         if (isPlayActive) {
                                             drawRoundRect(
@@ -651,14 +643,17 @@ private fun GuitarProTabStaff(
                                     }
                             ) {
                                 Column {
-                                    for (strIdx in 0 until 6) {
+                                    for (strIdx in 0 until stringCount) {
                                         val note = event.notes[strIdx]
                                         val isCellCursor = isEventSelected && strIdx == selectedStringIndex
                                         Box(
                                             modifier = Modifier
                                                 .width(layout.widthDp)
                                                 .height(rowHeight)
-                                                .clickable { onCellClick(layout.index, strIdx) }
+                                                .combinedClickable(
+                                                    onClick = { onCellClick(layout.index, strIdx) },
+                                                    onLongClick = { onCellLongClick(layout.index, strIdx) }
+                                                )
                                                 .drawBehind {
                                                     if (isCellCursor) {
                                                         drawRoundRect(
@@ -777,6 +772,7 @@ private fun DrawScope.drawStringTechniques(
     xCenters: FloatArray,
     staffTopY: Float,
     rowHPx: Float,
+    stringCount: Int,
     textMeasurer: TextMeasurer
 ) {
     val hpStyle = TextStyle(
@@ -788,6 +784,7 @@ private fun DrawScope.drawStringTechniques(
 
     layouts.forEachIndexed { idx, layout ->
         layout.event.notes.forEach { (strIdx, note) ->
+            if (strIdx !in 0 until stringCount) return@forEach
             val cy = staffTopY + strIdx * rowHPx + rowHPx / 2f
             val cx = xCenters[idx]
 

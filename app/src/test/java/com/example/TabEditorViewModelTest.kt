@@ -233,6 +233,125 @@ class TabEditorViewModelTest {
             Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun `selecting, copying, and pasting notes works both into rests and auto-expands bar when inserting`() {
+        val vm = RiffViewModel()
+
+        // Enter notes on slots 0 (fret 5 + PM) and 1 (fret 7)
+        vm.selectCell(barIndex = 0, eventIndex = 0, stringIndex = 5)
+        vm.enterFretDigit(5, nowMs = 1000L)
+        vm.toggleTechnique(TechniqueType.PALM_MUTE)
+
+        vm.selectCell(barIndex = 0, eventIndex = 1, stringIndex = 5)
+        vm.enterFretDigit(7, nowMs = 2000L)
+
+        // Select range from slot 0 to slot 1 via toggleSelectionMode + selectCell
+        vm.selectCell(barIndex = 0, eventIndex = 0, stringIndex = 5)
+        vm.toggleSelectionMode()
+        assertTrue(vm.uiState.value.isSelecting)
+        assertEquals(1, vm.uiState.value.selectionRange?.count)
+
+        vm.moveCursorHorizontal(1)
+        assertEquals(0, vm.uiState.value.selectionRange?.minIndex)
+        assertEquals(1, vm.uiState.value.selectionRange?.maxIndex)
+        assertEquals(2, vm.uiState.value.selectionRange?.count)
+
+        var copiedCallbackCount = 0
+        vm.copySelectedNotes { copiedCallbackCount = it }
+        assertEquals(2, copiedCallbackCount)
+        assertFalse(vm.uiState.value.isSelecting)
+        assertNull(vm.uiState.value.selectionRange)
+        assertEquals(2, vm.uiState.value.clipboardEvents.size)
+
+        // Paste onto empty rest slots 2..3 -> fills rests in-place and bar stays 4/4 closed
+        vm.selectCell(barIndex = 0, eventIndex = 2, stringIndex = 5)
+        var pastedCallbackCount = 0
+        vm.pasteCopiedNotes { pastedCallbackCount = it }
+        assertEquals(2, pastedCallbackCount)
+        var bar0 = vm.uiState.value.bars[0]
+        assertEquals(4, bar0.events.size)
+        assertEquals(TimeSignature.FOUR_FOUR, bar0.timeSignature)
+        assertTrue(bar0.isClosed)
+        assertEquals(5, bar0.events[2].notes[5]?.fret)
+        assertTrue(bar0.events[2].notes[5]?.palmMute == true)
+        assertEquals(7, bar0.events[3].notes[5]?.fret)
+
+        // Paste again after slot 3 (non-rest) -> inserts 2 slots after cursor & auto-expands bar to 6/4
+        vm.pasteCopiedNotes { pastedCallbackCount = it }
+        bar0 = vm.uiState.value.bars[0]
+        assertEquals(6, bar0.events.size)
+        assertEquals(TimeSignature(6, 4), bar0.timeSignature)
+        assertTrue(bar0.isClosed)
+        assertEquals(5, bar0.events[4].notes[5]?.fret)
+        assertEquals(7, bar0.events[5].notes[5]?.fret)
+    }
+
+    @Test
+    fun `long-press selection starts range and extending via selectCell stays within bar`() {
+        val vm = RiffViewModel()
+        vm.startSelectionAtCell(barIndex = 0, eventIndex = 1, stringIndex = 4)
+        assertTrue(vm.uiState.value.isSelecting)
+        assertEquals(1, vm.uiState.value.selectionRange?.minIndex)
+        assertEquals(1, vm.uiState.value.selectionRange?.maxIndex)
+
+        vm.selectCell(barIndex = 0, eventIndex = 3, stringIndex = 4)
+        assertEquals(1, vm.uiState.value.selectionRange?.minIndex)
+        assertEquals(3, vm.uiState.value.selectionRange?.maxIndex)
+        assertEquals(3, vm.uiState.value.selectionRange?.count)
+    }
+
+    @Test
+    fun `makeCurrentEventRest clears chord notes while keeping beat duration`() {
+        val vm = RiffViewModel()
+        vm.selectCell(barIndex = 0, eventIndex = 0, stringIndex = 5)
+        vm.enterFretDigit(3, nowMs = 1000L)
+        vm.selectCell(barIndex = 0, eventIndex = 0, stringIndex = 4)
+        vm.enterFretDigit(5, nowMs = 1500L)
+        vm.selectDuration(BaseDuration.EIGHTH)
+
+        assertFalse(vm.uiState.value.bars[0].events[0].isRest)
+        vm.makeCurrentEventRest()
+        val ev = vm.uiState.value.bars[0].events[0]
+        assertTrue(ev.isRest)
+        assertEquals(BaseDuration.EIGHTH, ev.duration.base)
+    }
+
+    @Test
+    fun `8-string standard tuning expands string bounds to 8 strings and serializes cleanly`() {
+        assertEquals(listOf("e", "B", "G", "D", "A", "E", "B", "F#"), GuitarTuning.STANDARD_8.stringLabels)
+        assertEquals(8, GuitarTuning.STANDARD_8.stringCount)
+        assertEquals(30, GuitarTuning.STANDARD_8.openMidiNotes[7]) // Low F#1
+
+        val vm = RiffViewModel()
+        vm.setTuning(GuitarTuning.STANDARD_8)
+        vm.selectCell(barIndex = 0, eventIndex = 0, stringIndex = 7)
+        assertEquals(7, vm.uiState.value.cursor.stringIndex)
+
+        vm.enterFretDigit(2, nowMs = 1000L)
+        assertEquals(2, vm.uiState.value.bars[0].events[0].notes[7]?.fret)
+
+        val json = RiffJsonSerializer.encode(vm.uiState.value)
+        val decoded = RiffJsonSerializer.decode(json)!!
+        assertEquals(GuitarTuning.STANDARD_8, decoded.tuning)
+        assertEquals(2, decoded.bars[0].events[0].notes[7]?.fret)
+
+        // Switching back to 6-string tuning clamps cursor stringIndex safely
+        vm.setTuning(GuitarTuning.STANDARD_E)
+        assertEquals(5, vm.uiState.value.cursor.stringIndex)
+
+        // 8-string Drop E puts 8th string in low E1 (MIDI 28)
+        assertEquals(listOf("e", "B", "G", "D", "A", "E", "B", "E"), GuitarTuning.DROP_E_8.stringLabels)
+        assertEquals(8, GuitarTuning.DROP_E_8.stringCount)
+        assertEquals(28, GuitarTuning.DROP_E_8.openMidiNotes[7])
+        vm.setTuning(GuitarTuning.DROP_E_8)
+        vm.selectCell(barIndex = 0, eventIndex = 0, stringIndex = 7)
+        vm.enterFretDigit(0, nowMs = 2000L)
+        val dropEJson = RiffJsonSerializer.encode(vm.uiState.value)
+        val dropEDecoded = RiffJsonSerializer.decode(dropEJson)!!
+        assertEquals(GuitarTuning.DROP_E_8, dropEDecoded.tuning)
+        assertEquals(0, dropEDecoded.bars[0].events[0].notes[7]?.fret)
+    }
 }
 
 private class FakeRiffStorageRepository : RiffStorageRepository {

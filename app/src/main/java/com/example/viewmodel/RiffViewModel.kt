@@ -17,6 +17,7 @@ import com.example.model.TabCursor
 import com.example.model.TabEditorUiState
 import com.example.model.TabEvent
 import com.example.model.TabNote
+import com.example.model.TabSelectionRange
 import com.example.model.TechniqueType
 import com.example.model.TimeSignature
 import com.example.model.supportsTriplet
@@ -63,7 +64,7 @@ class RiffViewModel(
                             toneKnob = draft.toneKnob,
                             clickKnob = draft.clickKnob,
                             bars = draft.bars,
-                            cursor = TabCursor(0, 0, 5),
+                            cursor = TabCursor(0, 0, draft.tuning.maxStringIndex),
                             activeDuration = draft.bars.firstOrNull()?.events?.firstOrNull()?.duration
                                 ?: NoteDuration(BaseDuration.QUARTER),
                             activeRiffId = draft.id,
@@ -171,7 +172,14 @@ class RiffViewModel(
     }
 
     fun setTuning(tuning: GuitarTuning) {
-        updateAndSync { it.copy(tuning = tuning) }
+        updateAndSync { state ->
+            state.copy(
+                tuning = tuning,
+                cursor = state.cursor.copy(
+                    stringIndex = state.cursor.stringIndex.coerceIn(0, tuning.maxStringIndex)
+                )
+            )
+        }
     }
 
     fun setGuitarKnob(value: Int) {
@@ -190,32 +198,148 @@ class RiffViewModel(
         updateAndSync { it.copy(driveKnob = it.driveKnob.copy(isMuted = !it.driveKnob.isMuted)) }
     }
 
-    fun setToneKnob(value: Int) {
-        updateAndSync { it.copy(toneKnob = it.toneKnob.copy(value = value.coerceIn(0, 100))) }
-    }
-
-    fun toggleToneMute() {
-        updateAndSync { it.copy(toneKnob = it.toneKnob.copy(isMuted = !it.toneKnob.isMuted)) }
-    }
-
-    fun setClickKnob(value: Int) {
-        updateAndSync { it.copy(clickKnob = it.clickKnob.copy(value = value.coerceIn(0, 100))) }
-    }
-
-    fun toggleClickMute() {
-        updateAndSync { it.copy(clickKnob = it.clickKnob.copy(isMuted = !it.clickKnob.isMuted)) }
-    }
-
     fun selectCell(barIndex: Int, eventIndex: Int, stringIndex: Int) {
         lastDigitCursor = null
         _uiState.update { state ->
             val bar = state.bars.getOrNull(barIndex) ?: return@update state
             val safeEventIdx = eventIndex.coerceIn(0, (bar.events.size - 1).coerceAtLeast(0))
             val event = bar.events.getOrNull(safeEventIdx) ?: return@update state
+            val nextRange = if (state.isSelecting) {
+                val curRange = state.selectionRange
+                if (curRange != null && curRange.barIndex == barIndex) {
+                    curRange.copy(endEventIndex = safeEventIdx)
+                } else {
+                    TabSelectionRange(barIndex, safeEventIdx, safeEventIdx)
+                }
+            } else {
+                null
+            }
             state.copy(
-                cursor = TabCursor(barIndex, safeEventIdx, stringIndex.coerceIn(0, 5)),
-                activeDuration = event.duration
+                cursor = TabCursor(barIndex, safeEventIdx, stringIndex.coerceIn(0, state.tuning.maxStringIndex)),
+                activeDuration = event.duration,
+                selectionRange = nextRange
             )
+        }
+    }
+
+    fun startSelectionAtCell(barIndex: Int, eventIndex: Int, stringIndex: Int) {
+        lastDigitCursor = null
+        _uiState.update { state ->
+            val bar = state.bars.getOrNull(barIndex) ?: return@update state
+            val safeEventIdx = eventIndex.coerceIn(0, (bar.events.size - 1).coerceAtLeast(0))
+            val event = bar.events.getOrNull(safeEventIdx) ?: return@update state
+            state.copy(
+                cursor = TabCursor(barIndex, safeEventIdx, stringIndex.coerceIn(0, state.tuning.maxStringIndex)),
+                activeDuration = event.duration,
+                isSelecting = true,
+                selectionRange = TabSelectionRange(barIndex, safeEventIdx, safeEventIdx)
+            )
+        }
+    }
+
+    fun toggleSelectionMode() {
+        lastDigitCursor = null
+        _uiState.update { state ->
+            if (state.isSelecting) {
+                state.copy(isSelecting = false, selectionRange = null)
+            } else {
+                val barIdx = state.cursor.barIndex.coerceIn(0, (state.bars.size - 1).coerceAtLeast(0))
+                val bar = state.bars.getOrNull(barIdx)
+                val evIdx = if (bar != null) state.cursor.eventIndex.coerceIn(0, (bar.events.size - 1).coerceAtLeast(0)) else 0
+                state.copy(
+                    isSelecting = true,
+                    selectionRange = TabSelectionRange(barIdx, evIdx, evIdx)
+                )
+            }
+        }
+    }
+
+    fun copySelectedNotes(onCopied: ((Int) -> Unit)? = null) {
+        lastDigitCursor = null
+        var copiedCount = 0
+        _uiState.update { state ->
+            val range = state.selectionRange
+            val targetBarIdx = (range?.barIndex ?: state.cursor.barIndex).coerceIn(0, (state.bars.size - 1).coerceAtLeast(0))
+            val bar = state.bars.getOrNull(targetBarIdx) ?: return@update state
+            if (bar.events.isEmpty()) return@update state
+
+            val minIdx = (range?.minIndex ?: state.cursor.eventIndex).coerceIn(0, bar.events.lastIndex)
+            val maxIdx = (range?.maxIndex ?: state.cursor.eventIndex).coerceIn(minIdx, bar.events.lastIndex)
+
+            val copied = bar.events.subList(minIdx, maxIdx + 1).map { ev ->
+                ev.copy(notes = ev.notes.toMap())
+            }
+            copiedCount = copied.size
+            state.copy(
+                clipboardEvents = copied,
+                isSelecting = false,
+                selectionRange = null
+            )
+        }
+        if (copiedCount > 0) {
+            onCopied?.invoke(copiedCount)
+        }
+    }
+
+    fun pasteCopiedNotes(onPasted: ((Int) -> Unit)? = null) {
+        lastDigitCursor = null
+        var pastedCount = 0
+        updateAndSync { state ->
+            val clip = state.clipboardEvents
+            if (clip.isEmpty()) return@updateAndSync state
+
+            val cur = state.cursor
+            val bar = state.bars.getOrNull(cur.barIndex) ?: return@updateAndSync state
+            if (bar.events.isEmpty()) return@updateAndSync state
+
+            val clipCopies = clip.map { it.copy(notes = it.notes.toMap()) }
+            val safeCurIdx = cur.eventIndex.coerceIn(0, bar.events.lastIndex)
+
+            // If cursor is on empty rest slot(s), fill consecutive empty rests first before inserting extras
+            var emptyRestRun = 0
+            var scanIdx = safeCurIdx
+            while (scanIdx < bar.events.size && bar.events[scanIdx].isRest && emptyRestRun < clipCopies.size) {
+                emptyRestRun++
+                scanIdx++
+            }
+
+            val updatedEvents = bar.events.toMutableList()
+            val finalCursorIdx: Int
+            if (emptyRestRun > 0) {
+                for (i in 0 until emptyRestRun) {
+                    updatedEvents[safeCurIdx + i] = clipCopies[i]
+                }
+                if (clipCopies.size > emptyRestRun) {
+                    val extras = clipCopies.subList(emptyRestRun, clipCopies.size)
+                    updatedEvents.addAll(safeCurIdx + emptyRestRun, extras)
+                }
+                finalCursorIdx = (safeCurIdx + clipCopies.size - 1).coerceIn(0, updatedEvents.lastIndex)
+            } else {
+                val insertIdx = (safeCurIdx + 1).coerceIn(0, updatedEvents.size)
+                updatedEvents.addAll(insertIdx, clipCopies)
+                finalCursorIdx = (insertIdx + clipCopies.size - 1).coerceIn(0, updatedEvents.lastIndex)
+            }
+
+            val newTotalTicks = updatedEvents.sumOf { it.duration.ticks }
+            val updatedTimeSig = if (newTotalTicks > bar.targetTicks) {
+                TimeSignature.fromTotalTicks(newTotalTicks, bar.timeSignature.denominator)
+            } else {
+                bar.timeSignature
+            }
+
+            pastedCount = clipCopies.size
+            state.copy(
+                bars = state.bars.toMutableList().apply {
+                    set(cur.barIndex, bar.copy(timeSignature = updatedTimeSig, events = updatedEvents))
+                },
+                cursor = cur.copy(eventIndex = finalCursorIdx),
+                activeDuration = updatedEvents[finalCursorIdx].duration,
+                isSelecting = false,
+                selectionRange = null
+            )
+        }
+        if (pastedCount > 0) {
+            onPasted?.invoke(pastedCount)
         }
     }
 
@@ -224,6 +348,16 @@ class RiffViewModel(
         _uiState.update { state ->
             val bars = state.bars
             if (bars.isEmpty()) return@update state
+            if (state.isSelecting && state.selectionRange != null) {
+                val selBarIdx = state.selectionRange.barIndex.coerceIn(0, bars.lastIndex)
+                val bar = bars[selBarIdx]
+                val nextE = (state.cursor.eventIndex + delta).coerceIn(0, bar.events.lastIndex)
+                return@update state.copy(
+                    cursor = state.cursor.copy(barIndex = selBarIdx, eventIndex = nextE),
+                    activeDuration = bar.events[nextE].duration,
+                    selectionRange = state.selectionRange.copy(endEventIndex = nextE)
+                )
+            }
             var b = state.cursor.barIndex.coerceIn(0, bars.lastIndex)
             var e = state.cursor.eventIndex + delta
             if (delta > 0) {
@@ -250,7 +384,7 @@ class RiffViewModel(
     fun moveCursorVertical(delta: Int) {
         lastDigitCursor = null
         _uiState.update { state ->
-            val newStr = (state.cursor.stringIndex + delta).coerceIn(0, 5)
+            val newStr = (state.cursor.stringIndex + delta).coerceIn(0, state.tuning.maxStringIndex)
             state.copy(cursor = state.cursor.copy(stringIndex = newStr))
         }
     }
@@ -364,7 +498,9 @@ class RiffViewModel(
                 bars = state.bars.toMutableList().apply {
                     set(cur.barIndex, bar.copy(timeSignature = updatedTimeSig, events = updatedEvents))
                 },
-                cursor = cur.copy(eventIndex = insertIdx)
+                cursor = cur.copy(eventIndex = insertIdx),
+                isSelecting = false,
+                selectionRange = null
             )
         }
     }
@@ -387,7 +523,9 @@ class RiffViewModel(
                 return@updateAndSync state.copy(
                     bars = state.bars.toMutableList().apply {
                         set(cur.barIndex, bar.copy(timeSignature = updatedTimeSig, events = cleared))
-                    }
+                    },
+                    isSelecting = false,
+                    selectionRange = null
                 )
             }
             val updatedEvents = bar.events.toMutableList().apply { removeAt(cur.eventIndex) }
@@ -403,7 +541,9 @@ class RiffViewModel(
                     set(cur.barIndex, bar.copy(timeSignature = updatedTimeSig, events = updatedEvents))
                 },
                 cursor = cur.copy(eventIndex = nextIdx),
-                activeDuration = updatedEvents[nextIdx].duration
+                activeDuration = updatedEvents[nextIdx].duration,
+                isSelecting = false,
+                selectionRange = null
             )
         }
     }
@@ -572,19 +712,6 @@ class RiffViewModel(
         }
     }
 
-    fun copyBar(barIndex: Int) {
-        updateAndSync { state ->
-            if (state.bars.size >= 16) return@updateAndSync state
-            val source = state.bars.getOrNull(barIndex) ?: return@updateAndSync state
-            val newId = (state.bars.maxOfOrNull { it.id } ?: 0) + 1
-            val cloned = source.copy(id = newId)
-            val newList = state.bars.toMutableList().apply {
-                add((barIndex + 1).coerceAtMost(size), cloned)
-            }
-            state.copy(bars = newList)
-        }
-    }
-
     fun clearBar(barIndex: Int) {
         updateAndSync { state ->
             val bar = state.bars.getOrNull(barIndex) ?: return@updateAndSync state
@@ -595,7 +722,12 @@ class RiffViewModel(
             } else {
                 state.cursor
             }
-            state.copy(bars = updatedBars, cursor = updatedCursor)
+            state.copy(
+                bars = updatedBars,
+                cursor = updatedCursor,
+                isSelecting = false,
+                selectionRange = null
+            )
         }
     }
 
@@ -607,7 +739,9 @@ class RiffViewModel(
             val nextEventIdx = state.cursor.eventIndex.coerceIn(0, updated[nextBarIdx].events.lastIndex)
             state.copy(
                 bars = updated,
-                cursor = state.cursor.copy(barIndex = nextBarIdx, eventIndex = nextEventIdx)
+                cursor = state.cursor.copy(barIndex = nextBarIdx, eventIndex = nextEventIdx),
+                isSelecting = false,
+                selectionRange = null
             )
         }
     }
@@ -727,11 +861,13 @@ class RiffViewModel(
                     toneKnob = loaded.toneKnob,
                     clickKnob = loaded.clickKnob,
                     bars = loaded.bars,
-                    cursor = TabCursor(0, 0, 5),
+                    cursor = TabCursor(0, 0, loaded.tuning.maxStringIndex),
                     activeDuration = loaded.bars.firstOrNull()?.events?.firstOrNull()?.duration
                         ?: NoteDuration(BaseDuration.QUARTER),
                     activeRiffId = loaded.id,
-                    activeRiffTitle = loaded.title
+                    activeRiffTitle = loaded.title,
+                    isSelecting = false,
+                    selectionRange = null
                 )
                 syncAudioSnapshot(updated)
                 updated
@@ -767,10 +903,12 @@ class RiffViewModel(
                 playingBarIndex = -1,
                 playingEventIndex = -1,
                 bars = freshBars,
-                cursor = TabCursor(0, 0, 5),
+                cursor = TabCursor(0, 0, current.tuning.maxStringIndex),
                 activeDuration = NoteDuration(BaseDuration.QUARTER),
                 activeRiffId = null,
-                activeRiffTitle = null
+                activeRiffTitle = null,
+                isSelecting = false,
+                selectionRange = null
             )
         }
     }

@@ -45,7 +45,23 @@ enum class GuitarTuning(
         displayName = "Open G",
         stringLabels = listOf("d", "B", "G", "D", "G", "D"),
         openMidiNotes = listOf(62, 59, 55, 50, 43, 38)
-    )
+    ),
+    STANDARD_8(
+        displayName = "8 Std",
+        stringLabels = listOf("e", "B", "G", "D", "A", "E", "B", "F#"),
+        openMidiNotes = listOf(64, 59, 55, 50, 45, 40, 35, 30)
+    ),
+    DROP_E_8(
+        displayName = "8 Drop E",
+        stringLabels = listOf("e", "B", "G", "D", "A", "E", "B", "E"),
+        openMidiNotes = listOf(64, 59, 55, 50, 45, 40, 35, 28)
+    );
+
+    val stringCount: Int
+        get() = stringLabels.size
+
+    val maxStringIndex: Int
+        get() = (stringCount - 1).coerceAtLeast(0)
 }
 
 data class TimeSignature(
@@ -302,6 +318,16 @@ data class LoadedRiffData(
     val bars: List<TabBar>
 )
 
+data class TabSelectionRange(
+    val barIndex: Int,
+    val startEventIndex: Int,
+    val endEventIndex: Int
+) {
+    val minIndex: Int get() = minOf(startEventIndex, endEventIndex)
+    val maxIndex: Int get() = maxOf(startEventIndex, endEventIndex)
+    val count: Int get() = maxIndex - minIndex + 1
+}
+
 data class TabEditorUiState(
     val language: AppLanguage = AppLanguage.UK,
     val bpm: Int = 120,
@@ -320,5 +346,8 @@ data class TabEditorUiState(
     val playingEventIndex: Int = -1,
     val activeRiffId: Long? = null,
     val activeRiffTitle: String? = null,
-    val savedRiffs: List<SavedRiffSummary> = emptyList()
+    val savedRiffs: List<SavedRiffSummary> = emptyList(),
+    val isSelecting: Boolean = false,
+    val selectionRange: TabSelectionRange? = null,
+    val clipboardEvents: List<TabEvent> = emptyList()
 )
