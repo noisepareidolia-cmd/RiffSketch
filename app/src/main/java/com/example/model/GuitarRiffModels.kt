@@ -280,6 +280,28 @@ data class KnobState(
     val isMuted: Boolean = false
 )
 
+data class SavedRiffSummary(
+    val id: Long,
+    val title: String,
+    val bpm: Int,
+    val tuning: GuitarTuning,
+    val barsCount: Int,
+    val updatedAtMs: Long
+)
+
+data class LoadedRiffData(
+    val id: Long?,
+    val title: String?,
+    val bpm: Int,
+    val clickEnabled: Boolean,
+    val tuning: GuitarTuning,
+    val guitarKnob: KnobState,
+    val driveKnob: KnobState,
+    val toneKnob: KnobState,
+    val clickKnob: KnobState,
+    val bars: List<TabBar>
+)
+
 data class TabEditorUiState(
     val language: AppLanguage = AppLanguage.UK,
     val bpm: Int = 120,
@@ -295,5 +317,8 @@ data class TabEditorUiState(
     val cursor: TabCursor = TabCursor(),
     val activeDuration: NoteDuration = NoteDuration(BaseDuration.QUARTER),
     val playingBarIndex: Int = -1,
-    val playingEventIndex: Int = -1
+    val playingEventIndex: Int = -1,
+    val activeRiffId: Long? = null,
+    val activeRiffTitle: String? = null,
+    val savedRiffs: List<SavedRiffSummary> = emptyList()
 )

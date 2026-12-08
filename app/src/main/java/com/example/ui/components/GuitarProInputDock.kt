@@ -49,8 +49,6 @@ import com.example.ui.theme.PaperSurface
 
 @Composable
 fun GuitarProInputDock(
-    barNumber: Int,
-    stringLabel: String,
     activeDuration: NoteDuration,
     currentNote: TabNote?,
     strings: AppStrings,
@@ -76,26 +74,12 @@ fun GuitarProInputDock(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // Row 1: Cursor badge + D-pad + Add/Remove Slot + Rest + Clear
+        // Row 1: D-pad + Add/Remove Slot + Rest + Clear
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .height(32.dp)
-                    .background(InkBlack)
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Т$barNumber•$stringLabel ${activeDuration.label}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
-                    color = PaperSurface,
-                    maxLines = 1
-                )
-            }
 
             SmallDockIconButton(
                 onClick = { onMoveHorizontal(-1) },

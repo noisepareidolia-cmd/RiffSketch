@@ -23,19 +23,27 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
@@ -46,11 +54,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.data.RiffDatabase
+import com.example.data.RoomRiffRepository
 import com.example.model.AppLanguage
 import com.example.model.GuitarTuning
 import com.example.model.TabEditorUiState
 import com.example.ui.components.GuitarProInputDock
 import com.example.ui.components.NotebookPaperCanvas
+import com.example.ui.components.SaveRiffDialog
+import com.example.ui.components.SavedRiffsLibraryDialog
 import com.example.ui.components.SketchyBpmSlider
 import com.example.ui.components.SketchyButton
 import com.example.ui.components.SketchyDropdownBox
@@ -66,18 +78,39 @@ import com.example.ui.theme.InkBlack
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.PaperSurface
 import com.example.viewmodel.RiffViewModel
+import com.example.viewmodel.RiffViewModelFactory
+import kotlinx.coroutines.delay
 
 @Composable
 fun RiffStudioScreen(
-    viewModel: RiffViewModel = viewModel()
+    providedViewModel: RiffViewModel? = null
 ) {
+    val context = LocalContext.current.applicationContext
+    val viewModel: RiffViewModel = providedViewModel ?: viewModel(
+        factory = remember(context) {
+            RiffViewModelFactory(
+                RoomRiffRepository(RiffDatabase.getInstance(context).savedRiffDao())
+            )
+        }
+    )
+
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val strings = stringsFor(state.language)
+
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var showLibraryDialog by remember { mutableStateOf(false) }
+    var feedbackBanner by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(feedbackBanner) {
+        if (feedbackBanner != null) {
+            delay(2200L)
+            feedbackBanner = null
+        }
+    }
 
     val curBar = state.bars.getOrNull(state.cursor.barIndex)
     val curEvent = curBar?.events?.getOrNull(state.cursor.eventIndex)
     val curNote = curEvent?.notes?.get(state.cursor.stringIndex)
-    val curStringLabel = state.tuning.stringLabels.getOrElse(state.cursor.stringIndex) { "E" }
 
     NotebookPaperCanvas {
         Box(
@@ -115,7 +148,13 @@ fun RiffStudioScreen(
                             onTogglePlay = viewModel::togglePlayback,
                             onToggleClick = viewModel::toggleClick,
                             onToggleTonePanel = viewModel::toggleTonePanel,
-                            onSelectTuning = viewModel::setTuning
+                            onSelectTuning = viewModel::setTuning,
+                            onOpenSave = { showSaveDialog = true },
+                            onOpenLibrary = { showLibraryDialog = true },
+                            onNewRiff = {
+                                viewModel.createNewEmptyRiff()
+                                feedbackBanner = strings.newRiffToast
+                            }
                         )
                     }
 
@@ -190,8 +229,6 @@ fun RiffStudioScreen(
                 }
 
                 GuitarProInputDock(
-                    barNumber = state.cursor.barIndex + 1,
-                    stringLabel = curStringLabel,
                     activeDuration = state.activeDuration,
                     currentNote = curNote,
                     strings = strings,
@@ -208,7 +245,57 @@ fun RiffStudioScreen(
                     onMakeRest = viewModel::makeCurrentEventRest
                 )
             }
+
+            if (feedbackBanner != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp)
+                        .background(InkBlack)
+                        .sketchyBorder(strokeColor = PaperSurface, doubleStroke = false)
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = feedbackBanner!!,
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                        color = PaperSurface
+                    )
+                }
+            }
         }
+    }
+
+    if (showSaveDialog) {
+        SaveRiffDialog(
+            initialTitle = state.activeRiffTitle ?: strings.defaultRiffName(state.savedRiffs.size + 1),
+            isUpdatingExisting = state.activeRiffId != null,
+            strings = strings,
+            onDismiss = { showSaveDialog = false },
+            onSave = { title, saveAsNew ->
+                showSaveDialog = false
+                viewModel.saveCurrentRiff(title = title, saveAsNew = saveAsNew) { savedTitle ->
+                    feedbackBanner = strings.riffSavedToast(savedTitle)
+                }
+            }
+        )
+    }
+
+    if (showLibraryDialog) {
+        SavedRiffsLibraryDialog(
+            riffs = state.savedRiffs,
+            activeRiffId = state.activeRiffId,
+            strings = strings,
+            onDismiss = { showLibraryDialog = false },
+            onLoadRiff = { riffId ->
+                showLibraryDialog = false
+                viewModel.loadSavedRiff(riffId) { loadedTitle ->
+                    feedbackBanner = strings.riffLoadedToast(loadedTitle)
+                }
+            },
+            onDeleteRiff = { riffId ->
+                viewModel.deleteSavedRiff(riffId)
+            }
+        )
     }
 }
 
@@ -236,7 +323,7 @@ private fun TopAppHeaderBar(
             .fillMaxWidth()
             .padding(horizontal = 2.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // App ring + handwritten title + subtitle
         Row(
@@ -265,8 +352,14 @@ private fun TopAppHeaderBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val summaryText = strings.headerSubtitle(state.bars.size, state.tuning.displayName)
+                val fullSubtitle = if (!state.activeRiffTitle.isNullOrBlank()) {
+                    "${state.activeRiffTitle} • $summaryText"
+                } else {
+                    summaryText
+                }
                 Text(
-                    text = strings.headerSubtitle(state.bars.size, state.tuning.displayName),
+                    text = fullSubtitle,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                     color = InkMuted,
                     maxLines = 1,
@@ -282,20 +375,21 @@ private fun TopAppHeaderBar(
             modifier = Modifier.testTag("language_toggle_group")
         )
 
-        // Bar / step readout box
-        Row(
+        // Compact stacked Bar / step readout box so app title never gets clipped
+        Column(
             modifier = Modifier
                 .height(34.dp)
                 .background(PaperSurface)
                 .sketchyBorder(doubleStroke = false)
-                .padding(horizontal = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = strings.headerBarLabel(activeBarIdx + 1, state.bars.size.coerceAtLeast(1)),
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
+                    fontSize = 8.5.sp,
+                    lineHeight = 10.sp,
                     fontWeight = FontWeight.Bold
                 ),
                 color = InkBlack,
@@ -304,7 +398,8 @@ private fun TopAppHeaderBar(
             Text(
                 text = strings.headerStepLabel(activeStepIdx + 1, totalSteps.coerceAtLeast(1)),
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
+                    fontSize = 8.5.sp,
+                    lineHeight = 10.sp,
                     fontWeight = FontWeight.Bold
                 ),
                 color = InkMuted,
@@ -322,7 +417,10 @@ private fun TransportHeaderPanel(
     onTogglePlay: () -> Unit,
     onToggleClick: () -> Unit,
     onToggleTonePanel: () -> Unit,
-    onSelectTuning: (GuitarTuning) -> Unit
+    onSelectTuning: (GuitarTuning) -> Unit,
+    onOpenSave: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onNewRiff: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -446,6 +544,89 @@ private fun TransportHeaderPanel(
                 onSelect = onSelectTuning,
                 modifier = Modifier.width(92.dp)
             )
+        }
+
+        // Row 3: [💾 Зберегти] [📂 Рифи (N)] [+ Новий]
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SketchyButton(
+                onClick = onOpenSave,
+                minHeight = 36.dp,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("save_riff_button")
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.Save,
+                        contentDescription = null,
+                        tint = InkBlack,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = strings.saveButton,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
+                        color = InkBlack,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            SketchyButton(
+                onClick = onOpenLibrary,
+                hatched = state.savedRiffs.isNotEmpty(),
+                minHeight = 36.dp,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier
+                    .weight(1.1f)
+                    .testTag("saved_riffs_button")
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.FolderOpen,
+                        contentDescription = null,
+                        tint = InkBlack,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = strings.riffsButton(state.savedRiffs.size),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
+                        color = InkBlack,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            SketchyButton(
+                onClick = onNewRiff,
+                minHeight = 36.dp,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier
+                    .weight(0.85f)
+                    .testTag("new_riff_button")
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.NoteAdd,
+                        contentDescription = null,
+                        tint = InkBlack,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = strings.newRiffButton,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
+                        color = InkBlack,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }

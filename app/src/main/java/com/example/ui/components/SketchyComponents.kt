@@ -531,10 +531,10 @@ fun SketchyLanguageToggle(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .fillMaxHeight()
-                    .widthIn(min = 36.dp)
+                    .widthIn(min = 32.dp)
                     .background(if (selected) InkBlack else PaperSurface)
                     .clickable(role = Role.Button) { onSelectLanguage(lang) }
-                    .padding(horizontal = 8.dp)
+                    .padding(horizontal = 6.dp)
                     .testTag("language_option_${lang.shortCode.lowercase()}"),
                 contentAlignment = Alignment.Center
             ) {

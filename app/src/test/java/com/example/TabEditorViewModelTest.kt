@@ -1,15 +1,28 @@
 package com.example
 
+import com.example.data.RiffJsonSerializer
+import com.example.data.RiffStorageRepository
 import com.example.model.AppLanguage
 import com.example.model.BarGridMode
 import com.example.model.BaseDuration
 import com.example.model.GuitarTuning
+import com.example.model.LoadedRiffData
+import com.example.model.SavedRiffSummary
+import com.example.model.TabEditorUiState
 import com.example.model.TechniqueType
 import com.example.model.TimeSignature
 import com.example.viewmodel.RiffViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -148,5 +161,118 @@ class TabEditorViewModelTest {
         bar0 = vm.uiState.value.bars[0]
         assertEquals(TimeSignature(9, 8), bar0.timeSignature)
         assertTrue(bar0.isClosed)
+    }
+
+    @Test
+    fun `serializer preserves tuning, bpm, custom time signatures, triplets, and techniques`() {
+        val vm = RiffViewModel()
+        vm.setBpm(175)
+        vm.setTuning(GuitarTuning.DROP_A)
+        vm.insertEventSlotAfterCursor() // 5/4
+        vm.toggleTriplet()
+        vm.enterFretDigit(7, nowMs = 1000L)
+        vm.toggleTechnique(TechniqueType.HAMMER_PULL)
+        vm.toggleTechnique(TechniqueType.PALM_MUTE)
+
+        val json = RiffJsonSerializer.encode(vm.uiState.value, includeActiveMeta = true)
+        val decoded = RiffJsonSerializer.decode(json, entityId = 42L, entityTitle = "Drop A Riff")
+        assertNotNull(decoded)
+        decoded!!
+        assertEquals(42L, decoded.id)
+        assertEquals("Drop A Riff", decoded.title)
+        assertEquals(175, decoded.bpm)
+        assertEquals(GuitarTuning.DROP_A, decoded.tuning)
+        assertEquals(TimeSignature(5, 4), decoded.bars[0].timeSignature)
+        val savedNote = decoded.bars[0].events[1].notes[5]
+        assertNotNull(savedNote)
+        assertEquals(7, savedNote?.fret)
+        assertTrue(savedNote?.hammerPull == true)
+        assertTrue(savedNote?.palmMute == true)
+        assertTrue(decoded.bars[0].events[1].duration.isTriplet)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `saving, creating new, loading, and deleting riffs persists full state`() {
+        val testDispatcher = UnconfinedTestDispatcher()
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val fakeRepo = FakeRiffStorageRepository()
+            val vm = RiffViewModel(fakeRepo)
+
+            vm.setBpm(210)
+            vm.setTuning(GuitarTuning.DROP_A)
+            vm.enterFretDigit(5, nowMs = 1000L)
+            vm.toggleTechnique(TechniqueType.BEND)
+
+            vm.saveCurrentRiff("Heavy Riff", saveAsNew = true)
+            assertEquals(1, vm.uiState.value.savedRiffs.size)
+            val savedId = vm.uiState.value.activeRiffId!!
+            assertEquals("Heavy Riff", vm.uiState.value.activeRiffTitle)
+
+            // Reset to a fresh empty riff
+            vm.createNewEmptyRiff()
+            assertNull(vm.uiState.value.activeRiffId)
+            assertNull(vm.uiState.value.bars[0].events[0].notes[5])
+
+            // Load the saved riff back
+            vm.loadSavedRiff(savedId)
+            assertEquals(savedId, vm.uiState.value.activeRiffId)
+            assertEquals("Heavy Riff", vm.uiState.value.activeRiffTitle)
+            assertEquals(210, vm.uiState.value.bpm)
+            assertEquals(GuitarTuning.DROP_A, vm.uiState.value.tuning)
+            val loadedNote = vm.uiState.value.bars[0].events[0].notes[5]
+            assertEquals(5, loadedNote?.fret)
+            assertTrue(loadedNote?.bend == true)
+
+            // Delete saved riff
+            vm.deleteSavedRiff(savedId)
+            assertTrue(vm.uiState.value.savedRiffs.isEmpty())
+            assertNull(vm.uiState.value.activeRiffId)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+}
+
+private class FakeRiffStorageRepository : RiffStorageRepository {
+    private var nextId = 1L
+    private val stored = linkedMapOf<Long, Pair<SavedRiffSummary, String>>()
+    private val _flow = MutableStateFlow<List<SavedRiffSummary>>(emptyList())
+    private var draftJson: String? = null
+
+    override val savedRiffs: Flow<List<SavedRiffSummary>> = _flow
+
+    override suspend fun saveRiff(existingId: Long?, title: String, state: TabEditorUiState): Long {
+        val id = existingId ?: nextId++
+        val summary = SavedRiffSummary(
+            id = id,
+            title = title,
+            bpm = state.bpm,
+            tuning = state.tuning,
+            barsCount = state.bars.size,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        stored[id] = summary to RiffJsonSerializer.encode(state)
+        _flow.value = stored.values.map { it.first }.reversed()
+        return id
+    }
+
+    override suspend fun loadRiff(id: Long): LoadedRiffData? {
+        val pair = stored[id] ?: return null
+        return RiffJsonSerializer.decode(pair.second, pair.first.id, pair.first.title)
+    }
+
+    override suspend fun deleteRiff(id: Long) {
+        stored.remove(id)
+        _flow.value = stored.values.map { it.first }.reversed()
+    }
+
+    override suspend fun saveDraft(state: TabEditorUiState) {
+        draftJson = RiffJsonSerializer.encode(state, includeActiveMeta = true)
+    }
+
+    override suspend fun loadDraft(): LoadedRiffData? {
+        return draftJson?.let { RiffJsonSerializer.decode(it) }
     }
 }

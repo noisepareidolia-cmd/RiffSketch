@@ -42,7 +42,25 @@ data class AppStrings(
     val stringDownDesc: String,
     val deleteNoteDesc: String,
     val deleteBarDesc: String,
-    val durationLabel: (NoteDuration) -> String
+    val durationLabel: (NoteDuration) -> String,
+    val saveButton: String,
+    val riffsButton: (Int) -> String,
+    val newRiffButton: String,
+    val saveDialogTitle: String,
+    val riffTitleLabel: String,
+    val defaultRiffName: (Int) -> String,
+    val saveAsNewButton: String,
+    val updateCurrentButton: String,
+    val cancelButton: String,
+    val savedRiffsTitle: String,
+    val savedRiffsSubtitle: String,
+    val loadButton: String,
+    val deleteRiffDesc: String,
+    val emptySavedRiffs: String,
+    val riffSavedToast: (String) -> String,
+    val riffLoadedToast: (String) -> String,
+    val newRiffToast: String,
+    val activeBadge: String
 )
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {
@@ -114,7 +132,25 @@ private val UkStrings = AppStrings(
     stringDownDesc = "Струна нижче",
     deleteNoteDesc = "Видалити ноту",
     deleteBarDesc = "Видалити такт",
-    durationLabel = { d -> d.label }
+    durationLabel = { d -> d.label },
+    saveButton = "Зберегти",
+    riffsButton = { n -> if (n > 0) "Рифи ($n)" else "Рифи" },
+    newRiffButton = "Новий",
+    saveDialogTitle = "Зберегти риф",
+    riffTitleLabel = "Назва рифу",
+    defaultRiffName = { n -> "Риф $n" },
+    saveAsNewButton = "Як новий",
+    updateCurrentButton = "Оновити",
+    cancelButton = "Скасувати",
+    savedRiffsTitle = "Збережені рифи",
+    savedRiffsSubtitle = "У памʼяті телефону",
+    loadButton = "Завантажити",
+    deleteRiffDesc = "Видалити риф",
+    emptySavedRiffs = "Поки що немає збережених рифів.\nНатисніть «Зберегти», щоб додати поточний риф.",
+    riffSavedToast = { name -> "Збережено: $name" },
+    riffLoadedToast = { name -> "Завантажено: $name" },
+    newRiffToast = "Створено новий чистий риф",
+    activeBadge = "Відкрито"
 )
 
 private val EnStrings = AppStrings(
@@ -163,5 +199,23 @@ private val EnStrings = AppStrings(
     stringDownDesc = "String down",
     deleteNoteDesc = "Delete note",
     deleteBarDesc = "Delete bar",
-    durationLabel = { d -> d.label }
+    durationLabel = { d -> d.label },
+    saveButton = "Save",
+    riffsButton = { n -> if (n > 0) "Riffs ($n)" else "Riffs" },
+    newRiffButton = "New",
+    saveDialogTitle = "Save Riff",
+    riffTitleLabel = "Riff name",
+    defaultRiffName = { n -> "Riff $n" },
+    saveAsNewButton = "Save new",
+    updateCurrentButton = "Update",
+    cancelButton = "Cancel",
+    savedRiffsTitle = "Saved Riffs",
+    savedRiffsSubtitle = "Stored in phone memory",
+    loadButton = "Load",
+    deleteRiffDesc = "Delete riff",
+    emptySavedRiffs = "No saved riffs yet.\nTap «Save» to keep your current riff.",
+    riffSavedToast = { name -> "Saved: $name" },
+    riffLoadedToast = { name -> "Loaded: $name" },
+    newRiffToast = "New empty riff",
+    activeBadge = "Active"
 )

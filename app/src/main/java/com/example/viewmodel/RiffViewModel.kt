@@ -1,8 +1,11 @@
 package com.example.viewmodel
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioPlaybackSnapshot
 import com.example.audio.GuitarAudioEngine
+import com.example.data.RiffStorageRepository
 import com.example.model.AppLanguage
 import com.example.model.BarGridMode
 import com.example.model.BaseDuration
@@ -17,23 +20,61 @@ import com.example.model.TabNote
 import com.example.model.TechniqueType
 import com.example.model.TimeSignature
 import com.example.model.supportsTriplet
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
-class RiffViewModel : ViewModel() {
+class RiffViewModel(
+    private val repository: RiffStorageRepository? = null
+) : ViewModel() {
 
     private val audioEngine = GuitarAudioEngine()
 
     private var lastDigitCursor: TabCursor? = null
     private var lastDigitTimeMs: Long = 0L
+    private var hasUserEdited: Boolean = false
+    private var draftSaveJob: Job? = null
 
     private val _uiState = MutableStateFlow(createInitialState())
     val uiState: StateFlow<TabEditorUiState> = _uiState.asStateFlow()
 
     init {
         syncAudioSnapshot(_uiState.value)
+        if (repository != null) {
+            viewModelScope.launch {
+                repository.savedRiffs.collect { riffs ->
+                    _uiState.update { it.copy(savedRiffs = riffs) }
+                }
+            }
+            viewModelScope.launch {
+                val draft = repository.loadDraft()
+                if (draft != null && !hasUserEdited) {
+                    _uiState.update { current ->
+                        val restored = current.copy(
+                            bpm = draft.bpm,
+                            clickEnabled = draft.clickEnabled,
+                            tuning = draft.tuning,
+                            guitarKnob = draft.guitarKnob,
+                            driveKnob = draft.driveKnob,
+                            toneKnob = draft.toneKnob,
+                            clickKnob = draft.clickKnob,
+                            bars = draft.bars,
+                            cursor = TabCursor(0, 0, 5),
+                            activeDuration = draft.bars.firstOrNull()?.events?.firstOrNull()?.duration
+                                ?: NoteDuration(BaseDuration.QUARTER),
+                            activeRiffId = draft.id,
+                            activeRiffTitle = draft.title
+                        )
+                        syncAudioSnapshot(restored)
+                        restored
+                    }
+                }
+            }
+        }
     }
 
     private fun createInitialState(): TabEditorUiState {
@@ -644,11 +685,112 @@ class RiffViewModel : ViewModel() {
         return list
     }
 
+    fun saveCurrentRiff(
+        title: String,
+        saveAsNew: Boolean = false,
+        onCompleted: ((String) -> Unit)? = null
+    ) {
+        val repo = repository ?: return
+        val snapshot = _uiState.value
+        val cleanTitle = title.trim().ifEmpty { "Riff ${snapshot.savedRiffs.size + 1}" }
+        val targetId = if (saveAsNew) null else snapshot.activeRiffId
+        viewModelScope.launch {
+            val savedId = repo.saveRiff(targetId, cleanTitle, snapshot)
+            _uiState.update { it.copy(activeRiffId = savedId, activeRiffTitle = cleanTitle) }
+            repo.saveDraft(_uiState.value)
+            onCompleted?.invoke(cleanTitle)
+        }
+    }
+
+    fun loadSavedRiff(
+        id: Long,
+        onLoaded: ((String) -> Unit)? = null
+    ) {
+        val repo = repository ?: return
+        if (_uiState.value.isPlaying) {
+            audioEngine.stop()
+        }
+        lastDigitCursor = null
+        hasUserEdited = true
+        viewModelScope.launch {
+            val loaded = repo.loadRiff(id) ?: return@launch
+            _uiState.update { current ->
+                val updated = current.copy(
+                    isPlaying = false,
+                    playingBarIndex = -1,
+                    playingEventIndex = -1,
+                    bpm = loaded.bpm,
+                    clickEnabled = loaded.clickEnabled,
+                    tuning = loaded.tuning,
+                    guitarKnob = loaded.guitarKnob,
+                    driveKnob = loaded.driveKnob,
+                    toneKnob = loaded.toneKnob,
+                    clickKnob = loaded.clickKnob,
+                    bars = loaded.bars,
+                    cursor = TabCursor(0, 0, 5),
+                    activeDuration = loaded.bars.firstOrNull()?.events?.firstOrNull()?.duration
+                        ?: NoteDuration(BaseDuration.QUARTER),
+                    activeRiffId = loaded.id,
+                    activeRiffTitle = loaded.title
+                )
+                syncAudioSnapshot(updated)
+                updated
+            }
+            repo.saveDraft(_uiState.value)
+            onLoaded?.invoke(loaded.title ?: "")
+        }
+    }
+
+    fun deleteSavedRiff(id: Long) {
+        val repo = repository ?: return
+        viewModelScope.launch {
+            repo.deleteRiff(id)
+            if (_uiState.value.activeRiffId == id) {
+                _uiState.update { it.copy(activeRiffId = null, activeRiffTitle = null) }
+                repo.saveDraft(_uiState.value)
+            }
+        }
+    }
+
+    fun createNewEmptyRiff() {
+        if (_uiState.value.isPlaying) {
+            audioEngine.stop()
+        }
+        lastDigitCursor = null
+        hasUserEdited = true
+        updateAndSync { current ->
+            val freshBars = (1..4).map { id ->
+                createEmptyBar(id = id, timeSignature = TimeSignature.FOUR_FOUR, gridMode = BarGridMode.STRAIGHT)
+            }
+            current.copy(
+                isPlaying = false,
+                playingBarIndex = -1,
+                playingEventIndex = -1,
+                bars = freshBars,
+                cursor = TabCursor(0, 0, 5),
+                activeDuration = NoteDuration(BaseDuration.QUARTER),
+                activeRiffId = null,
+                activeRiffTitle = null
+            )
+        }
+    }
+
     private inline fun updateAndSync(transform: (TabEditorUiState) -> TabEditorUiState) {
+        hasUserEdited = true
         _uiState.update { current ->
             val next = transform(current)
             syncAudioSnapshot(next)
             next
+        }
+        scheduleDraftSave()
+    }
+
+    private fun scheduleDraftSave() {
+        val repo = repository ?: return
+        draftSaveJob?.cancel()
+        draftSaveJob = viewModelScope.launch {
+            delay(300L)
+            repo.saveDraft(_uiState.value)
         }
     }
 
@@ -670,5 +812,17 @@ class RiffViewModel : ViewModel() {
     override fun onCleared() {
         audioEngine.stop()
         super.onCleared()
+    }
+}
+
+class RiffViewModelFactory(
+    private val repository: RiffStorageRepository
+) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass.isAssignableFrom(RiffViewModel::class.java)) {
+            return RiffViewModel(repository) as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
 }
