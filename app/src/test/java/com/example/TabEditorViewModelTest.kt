@@ -29,14 +29,17 @@ import org.junit.Test
 class TabEditorViewModelTest {
 
     @Test
-    fun `initial state defaults to Ukrainian, 4 closed bars, and Drop A exists`() {
+    fun `initial state defaults to Ukrainian, 4 empty unclosed bars, and Drop A exists`() {
         val vm = RiffViewModel()
         val state = vm.uiState.value
         assertEquals(AppLanguage.UK, state.language)
         assertEquals(4, state.bars.size)
         state.bars.forEach { bar ->
-            assertTrue(bar.isClosed)
-            assertEquals(TimeSignature.FOUR_FOUR.totalTicks, bar.totalTicks)
+            assertTrue(bar.isUnderfull)
+            assertFalse(bar.isClosed)
+            assertEquals(0, bar.totalTicks)
+            assertEquals(4, bar.events.size)
+            assertTrue(bar.events.none { it.shouldDrawRest })
         }
         assertEquals(listOf("B", "F#", "D", "A", "E", "A"), GuitarTuning.DROP_A.stringLabels)
 
@@ -64,33 +67,65 @@ class TabEditorViewModelTest {
     }
 
     @Test
-    fun `bar calculator tracks underfull, overfull, fill rests, and trim`() {
+    fun `bar calculator counts only entered notes and explicit rests, tracks underfull, fill rests, overfull, and trim`() {
         val vm = RiffViewModel()
+        assertEquals(0, vm.uiState.value.bars[0].totalTicks)
+
+        // Entering a half note in an empty 4/4 bar counts 48/96 (NOT overfull!)
+        vm.selectDuration(BaseDuration.HALF)
+        vm.enterFretDigit(5, nowMs = 1000L)
+        var bar0 = vm.uiState.value.bars[0]
+        assertEquals(48, bar0.totalTicks)
+        assertTrue(bar0.isUnderfull)
+        assertFalse(bar0.isOverfull)
+
+        // Switching that note to 1/8 counts 12/96 (missing 7/8 = 84 ticks)
         vm.selectDuration(BaseDuration.EIGHTH)
-        assertTrue(vm.uiState.value.bars[0].isUnderfull)
-        assertEquals(84, vm.uiState.value.bars[0].totalTicks)
+        bar0 = vm.uiState.value.bars[0]
+        assertEquals(12, bar0.totalTicks)
+        assertTrue(bar0.isUnderfull)
+        assertEquals("7/8", com.example.model.formatTicksAsFraction(bar0.targetTicks - bar0.totalTicks))
+        assertTrue(bar0.events.none { it.shouldDrawRest })
 
+        // Pressing Close Bar adds explicit visible rests for missing 84 ticks (1/2 + 1/4 + 1/8)
         vm.fillBarWithRests(0)
-        assertTrue(vm.uiState.value.bars[0].isClosed)
-        assertEquals(96, vm.uiState.value.bars[0].totalTicks)
+        bar0 = vm.uiState.value.bars[0]
+        assertTrue(bar0.isClosed)
+        assertEquals(96, bar0.totalTicks)
+        assertFalse(bar0.events[0].shouldDrawRest)
+        assertTrue(bar0.events.drop(1).all { it.shouldDrawRest })
 
+        // Changing slot 0 from 1/8 to 1/2 makes bar overfull (132/96), and trim brings it back to closed (96/96)
+        vm.selectCell(barIndex = 0, eventIndex = 0, stringIndex = 5)
         vm.selectDuration(BaseDuration.HALF)
         assertTrue(vm.uiState.value.bars[0].isOverfull)
 
         vm.trimBarToMeter(0)
         assertTrue(vm.uiState.value.bars[0].isClosed)
+        assertEquals(96, vm.uiState.value.bars[0].totalTicks)
+
+        // Check missing fraction formatting helper
+        assertEquals("3/4", com.example.model.formatTicksAsFraction(72))
+        assertEquals("5/8", com.example.model.formatTicksAsFraction(60))
+        assertEquals("3/8", com.example.model.formatTicksAsFraction(36))
+        assertEquals("7/16", com.example.model.formatTicksAsFraction(42))
     }
 
     @Test
     fun `triplet grid mode and triplet note toggle work cleanly`() {
         val vm = RiffViewModel()
         vm.setBarGridMode(0, BarGridMode.TRIPLET_EIGHTH)
-        val bar0 = vm.uiState.value.bars[0]
+        var bar0 = vm.uiState.value.bars[0]
         assertEquals(BarGridMode.TRIPLET_EIGHTH, bar0.gridMode)
         assertEquals(12, bar0.events.size)
         assertTrue(bar0.events.all { it.duration.isTriplet })
-        assertTrue(bar0.isClosed)
+        assertEquals(0, bar0.totalTicks)
         assertTrue(vm.uiState.value.activeDuration.isTriplet)
+
+        vm.fillBarWithRests(0)
+        bar0 = vm.uiState.value.bars[0]
+        assertTrue(bar0.isClosed)
+        assertEquals(96, bar0.totalTicks)
 
         // Toggling triplet from WHOLE automatically picks EIGHTH triplet
         vm.selectDuration(BaseDuration.WHOLE)
@@ -130,37 +165,31 @@ class TabEditorViewModelTest {
     }
 
     @Test
-    fun `adding or removing slots automatically updates time signature without turning overfull`() {
+    fun `adding or removing slots preserves chosen time signature and tracks meter accurately`() {
         val vm = RiffViewModel()
         assertEquals(TimeSignature.FOUR_FOUR, vm.uiState.value.bars[0].timeSignature)
 
-        // Add a 1/4 slot -> 5/4 closed
+        // Fill 4 quarter notes -> 96/96 closed
+        for (i in 0 until 4) {
+            vm.enterFretDigit(5, nowMs = 1000L + i * 1500L)
+            if (i < 3) vm.moveCursorHorizontal(1)
+        }
+        assertTrue(vm.uiState.value.bars[0].isClosed)
+
+        // Adding a 5th note slot keeps 4/4 time signature until filled or trimmed
         vm.insertEventSlotAfterCursor()
+        vm.enterFretDigit(7, nowMs = 8000L)
         var bar0 = vm.uiState.value.bars[0]
-        assertEquals(TimeSignature(5, 4), bar0.timeSignature)
-        assertTrue(bar0.isClosed)
-        assertFalse(bar0.isOverfull)
+        assertEquals(TimeSignature.FOUR_FOUR, bar0.timeSignature)
+        assertEquals(120, bar0.totalTicks)
+        assertTrue(bar0.isOverfull)
 
-        // Add another 1/4 slot -> 6/4 closed
-        vm.insertEventSlotAfterCursor()
-        bar0 = vm.uiState.value.bars[0]
-        assertEquals(TimeSignature(6, 4), bar0.timeSignature)
-        assertTrue(bar0.isClosed)
-
-        // Remove 2 slots -> back to 4/4 closed
-        vm.removeCurrentEventSlot()
+        // Removing the 5th slot returns to 4/4 closed
         vm.removeCurrentEventSlot()
         bar0 = vm.uiState.value.bars[0]
         assertEquals(TimeSignature.FOUR_FOUR, bar0.timeSignature)
         assertTrue(bar0.isClosed)
-
-        // Add a 1/8 slot -> 9/8 closed
-        vm.selectDuration(BaseDuration.EIGHTH) // bar0 now 84/96 (underfull)
-        vm.fillBarWithRests(0) // back to 96/96
-        vm.insertEventSlotAfterCursor()
-        bar0 = vm.uiState.value.bars[0]
-        assertEquals(TimeSignature(9, 8), bar0.timeSignature)
-        assertTrue(bar0.isClosed)
+        assertEquals(96, bar0.totalTicks)
     }
 
     @Test
@@ -168,7 +197,8 @@ class TabEditorViewModelTest {
         val vm = RiffViewModel()
         vm.setBpm(175)
         vm.setTuning(GuitarTuning.DROP_A)
-        vm.insertEventSlotAfterCursor() // 5/4
+        vm.setBarTimeSignature(0, TimeSignature(5, 4))
+        vm.insertEventSlotAfterCursor()
         vm.toggleTriplet()
         vm.enterFretDigit(7, nowMs = 1000L)
         vm.toggleTechnique(TechniqueType.HAMMER_PULL)
@@ -277,12 +307,13 @@ class TabEditorViewModelTest {
         assertTrue(bar0.events[2].notes[5]?.palmMute == true)
         assertEquals(7, bar0.events[3].notes[5]?.fret)
 
-        // Paste again after slot 3 (non-rest) -> inserts 2 slots after cursor & auto-expands bar to 6/4
+        // Paste again after slot 3 -> inserts 2 slots after cursor (bar stays 4/4, marked overfull)
         vm.pasteCopiedNotes { pastedCallbackCount = it }
         bar0 = vm.uiState.value.bars[0]
         assertEquals(6, bar0.events.size)
-        assertEquals(TimeSignature(6, 4), bar0.timeSignature)
-        assertTrue(bar0.isClosed)
+        assertEquals(TimeSignature.FOUR_FOUR, bar0.timeSignature)
+        assertTrue(bar0.isOverfull)
+        assertEquals(144, bar0.totalTicks)
         assertEquals(5, bar0.events[4].notes[5]?.fret)
         assertEquals(7, bar0.events[5].notes[5]?.fret)
     }
@@ -311,10 +342,22 @@ class TabEditorViewModelTest {
         vm.selectDuration(BaseDuration.EIGHTH)
 
         assertFalse(vm.uiState.value.bars[0].events[0].isRest)
+        assertFalse(vm.uiState.value.bars[0].events[0].shouldDrawRest)
         vm.makeCurrentEventRest()
-        val ev = vm.uiState.value.bars[0].events[0]
+        var ev = vm.uiState.value.bars[0].events[0]
         assertTrue(ev.isRest)
+        assertTrue(ev.shouldDrawRest)
         assertEquals(BaseDuration.EIGHTH, ev.duration.base)
+
+        val json = RiffJsonSerializer.encode(vm.uiState.value)
+        val decoded = RiffJsonSerializer.decode(json)!!
+        assertTrue(decoded.bars[0].events[0].shouldDrawRest)
+
+        // Toggling Rest again removes the rest symbol back to blank slot
+        vm.makeCurrentEventRest()
+        ev = vm.uiState.value.bars[0].events[0]
+        assertTrue(ev.isRest)
+        assertFalse(ev.shouldDrawRest)
     }
 
     @Test
@@ -351,6 +394,81 @@ class TabEditorViewModelTest {
         val dropEDecoded = RiffJsonSerializer.decode(dropEJson)!!
         assertEquals(GuitarTuning.DROP_E_8, dropEDecoded.tuning)
         assertEquals(0, dropEDecoded.bars[0].events[0].notes[7]?.fret)
+    }
+
+    @Test
+    fun `selected duration stays sticky across cursor moves and applies to newly entered notes`() {
+        val vm = RiffViewModel()
+        vm.selectDuration(BaseDuration.EIGHTH)
+        assertEquals(BaseDuration.EIGHTH, vm.uiState.value.activeDuration.base)
+
+        vm.enterFretDigit(5, nowMs = 1000L)
+        assertEquals(BaseDuration.EIGHTH, vm.uiState.value.bars[0].events[0].duration.base)
+
+        // Move to slot 1 (still initially quarter) -> activeDuration must remain EIGHTH
+        vm.moveCursorHorizontal(1)
+        assertEquals(BaseDuration.EIGHTH, vm.uiState.value.activeDuration.base)
+
+        // Entering fret on slot 1 writes an EIGHTH note
+        vm.enterFretDigit(7, nowMs = 1500L)
+        assertEquals(BaseDuration.EIGHTH, vm.uiState.value.bars[0].events[1].duration.base)
+        assertEquals(7, vm.uiState.value.bars[0].events[1].notes[5]?.fret)
+
+        // Tapping another slot also keeps EIGHTH active
+        vm.selectCell(barIndex = 0, eventIndex = 2, stringIndex = 5)
+        assertEquals(BaseDuration.EIGHTH, vm.uiState.value.activeDuration.base)
+
+        // Bar-level single-note delete clears the active note in that bar
+        vm.selectCell(barIndex = 0, eventIndex = 1, stringIndex = 5)
+        vm.clearNoteInBar(0)
+        assertNull(vm.uiState.value.bars[0].events[1].notes[5])
+    }
+
+    @Test
+    fun `cursor stays inside unclosed bar and appends slots until bar is closed`() {
+        val vm = RiffViewModel()
+        vm.selectDuration(BaseDuration.EIGHTH)
+
+        // Advance through 4 existing slots in Bar 0, setting each to EIGHTH (total 48/96, underfull)
+        for (i in 0 until 3) {
+            vm.enterFretDigit(0, nowMs = 1000L + i * 1500L)
+            vm.moveCursorHorizontal(1)
+            vm.selectDuration(BaseDuration.EIGHTH)
+        }
+        vm.enterFretDigit(0, nowMs = 6000L)
+        assertEquals(0, vm.uiState.value.cursor.barIndex)
+        assertEquals(3, vm.uiState.value.cursor.eventIndex)
+        assertTrue(vm.uiState.value.bars[0].isUnderfull)
+        assertEquals(48, vm.uiState.value.bars[0].totalTicks)
+
+        // Pressing Right at last slot of unclosed Bar 0 must NOT jump to Bar 1; it appends an EIGHTH slot in Bar 0
+        for (step in 4..7) {
+            vm.moveCursorHorizontal(1)
+            assertEquals(0, vm.uiState.value.cursor.barIndex)
+            assertEquals(step, vm.uiState.value.cursor.eventIndex)
+            assertEquals(step + 1, vm.uiState.value.bars[0].events.size)
+            vm.enterFretDigit(0, nowMs = 8000L + step * 1500L)
+        }
+
+        // After 8 EIGHTH notes, Bar 0 is 96/96 (closed) -> next Right moves to Bar 1 slot 0
+        assertTrue(vm.uiState.value.bars[0].isClosed)
+        vm.moveCursorHorizontal(1)
+        assertEquals(1, vm.uiState.value.cursor.barIndex)
+        assertEquals(0, vm.uiState.value.cursor.eventIndex)
+
+        // Fill Bar 1 with 4 quarter notes then change last to HALF -> Bar 1 becomes 120/96 (overfull)
+        vm.selectDuration(BaseDuration.QUARTER)
+        for (i in 0 until 4) {
+            vm.enterFretDigit(3, nowMs = 25000L + i * 1500L)
+            if (i < 3) vm.moveCursorHorizontal(1)
+        }
+        assertTrue(vm.uiState.value.bars[1].isClosed)
+        vm.selectDuration(BaseDuration.HALF) // Bar 1 becomes 120/96 (overfull)
+        assertTrue(vm.uiState.value.bars[1].isOverfull)
+        val lastEventIdx = vm.uiState.value.cursor.eventIndex
+        vm.moveCursorHorizontal(1)
+        assertEquals(1, vm.uiState.value.cursor.barIndex)
+        assertEquals(lastEventIdx, vm.uiState.value.cursor.eventIndex)
     }
 }
 

@@ -434,6 +434,7 @@ fun <T> SketchyDropdownBox(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     inverted: Boolean = false,
+    height: Dp = 34.dp,
     leadingText: String? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -441,8 +442,9 @@ fun <T> SketchyDropdownBox(
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
+                .fillMaxWidth()
                 .minimumInteractiveComponentSize()
-                .height(34.dp)
+                .height(height)
                 .background(if (inverted) InkBlack else PaperSurface)
                 .sketchyBorder(doubleStroke = false)
                 .clickable { expanded = true }

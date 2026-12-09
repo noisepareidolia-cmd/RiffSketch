@@ -48,6 +48,7 @@ data class TabEventDto(
     val baseDurationName: String = BaseDuration.QUARTER.name,
     val isDotted: Boolean = false,
     val isTriplet: Boolean = false,
+    val isExplicitRest: Boolean = false,
     val notes: List<TabNoteDto> = emptyList()
 )
 
@@ -98,6 +99,7 @@ object RiffJsonSerializer {
                             baseDurationName = ev.duration.base.name,
                             isDotted = ev.duration.isDotted,
                             isTriplet = ev.duration.isTriplet,
+                            isExplicitRest = ev.isExplicitRest,
                             notes = ev.notes.entries
                                 .sortedBy { it.key }
                                 .map { (strIdx, n) ->
@@ -158,7 +160,8 @@ object RiffJsonSerializer {
                         isDotted = evDto.isDotted,
                         isTriplet = evDto.isTriplet
                     ),
-                    notes = noteMap
+                    notes = noteMap,
+                    isExplicitRest = evDto.isExplicitRest && noteMap.isEmpty()
                 )
             }
             if (events.isEmpty()) return@mapIndexedNotNull null

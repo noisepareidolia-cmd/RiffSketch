@@ -1,5 +1,5 @@
 {
-  "name": "RiffSketch",
+  "name": "RiffNote",
   "description": "Редактор гітарних табулатур у стилі Guitar Pro (4+ такти, усі тривалості, тріолі, прийоми гри та калькулятор такту)",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

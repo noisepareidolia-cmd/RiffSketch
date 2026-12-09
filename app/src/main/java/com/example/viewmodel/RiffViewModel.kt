@@ -216,7 +216,6 @@ class RiffViewModel(
             }
             state.copy(
                 cursor = TabCursor(barIndex, safeEventIdx, stringIndex.coerceIn(0, state.tuning.maxStringIndex)),
-                activeDuration = event.duration,
                 selectionRange = nextRange
             )
         }
@@ -227,10 +226,9 @@ class RiffViewModel(
         _uiState.update { state ->
             val bar = state.bars.getOrNull(barIndex) ?: return@update state
             val safeEventIdx = eventIndex.coerceIn(0, (bar.events.size - 1).coerceAtLeast(0))
-            val event = bar.events.getOrNull(safeEventIdx) ?: return@update state
+            if (bar.events.getOrNull(safeEventIdx) == null) return@update state
             state.copy(
                 cursor = TabCursor(barIndex, safeEventIdx, stringIndex.coerceIn(0, state.tuning.maxStringIndex)),
-                activeDuration = event.duration,
                 isSelecting = true,
                 selectionRange = TabSelectionRange(barIndex, safeEventIdx, safeEventIdx)
             )
@@ -320,20 +318,15 @@ class RiffViewModel(
                 finalCursorIdx = (insertIdx + clipCopies.size - 1).coerceIn(0, updatedEvents.lastIndex)
             }
 
-            val newTotalTicks = updatedEvents.sumOf { it.duration.ticks }
-            val updatedTimeSig = if (newTotalTicks > bar.targetTicks) {
-                TimeSignature.fromTotalTicks(newTotalTicks, bar.timeSignature.denominator)
-            } else {
-                bar.timeSignature
-            }
+            val normalizedEvents = normalizeBarSlots(updatedEvents, bar.targetTicks)
+            val clampedCursorIdx = finalCursorIdx.coerceIn(0, normalizedEvents.lastIndex)
 
             pastedCount = clipCopies.size
             state.copy(
                 bars = state.bars.toMutableList().apply {
-                    set(cur.barIndex, bar.copy(timeSignature = updatedTimeSig, events = updatedEvents))
+                    set(cur.barIndex, bar.copy(events = normalizedEvents))
                 },
-                cursor = cur.copy(eventIndex = finalCursorIdx),
-                activeDuration = updatedEvents[finalCursorIdx].duration,
+                cursor = cur.copy(eventIndex = clampedCursorIdx),
                 isSelecting = false,
                 selectionRange = null
             )
@@ -345,39 +338,90 @@ class RiffViewModel(
 
     fun moveCursorHorizontal(delta: Int) {
         lastDigitCursor = null
-        _uiState.update { state ->
-            val bars = state.bars
-            if (bars.isEmpty()) return@update state
-            if (state.isSelecting && state.selectionRange != null) {
-                val selBarIdx = state.selectionRange.barIndex.coerceIn(0, bars.lastIndex)
-                val bar = bars[selBarIdx]
+        if (delta == 0) return
+
+        val snapshot = _uiState.value
+        val bars = snapshot.bars
+        if (bars.isEmpty()) return
+
+        if (snapshot.isSelecting && snapshot.selectionRange != null) {
+            _uiState.update { state ->
+                val curBars = state.bars
+                if (curBars.isEmpty()) return@update state
+                val range = state.selectionRange ?: return@update state
+                val selBarIdx = range.barIndex.coerceIn(0, curBars.lastIndex)
+                val bar = curBars[selBarIdx]
                 val nextE = (state.cursor.eventIndex + delta).coerceIn(0, bar.events.lastIndex)
-                return@update state.copy(
+                state.copy(
                     cursor = state.cursor.copy(barIndex = selBarIdx, eventIndex = nextE),
-                    activeDuration = bar.events[nextE].duration,
-                    selectionRange = state.selectionRange.copy(endEventIndex = nextE)
+                    selectionRange = range.copy(endEventIndex = nextE)
                 )
             }
-            var b = state.cursor.barIndex.coerceIn(0, bars.lastIndex)
-            var e = state.cursor.eventIndex + delta
-            if (delta > 0) {
-                while (e >= bars[b].events.size && b < bars.lastIndex) {
-                    e -= bars[b].events.size
-                    b++
+            return
+        }
+
+        if (delta > 0) {
+            val curBarIdx = snapshot.cursor.barIndex.coerceIn(0, bars.lastIndex)
+            val curBar = bars[curBarIdx]
+            val nextIdx = snapshot.cursor.eventIndex + delta
+            if (nextIdx < curBar.events.size) {
+                _uiState.update { state ->
+                    val b = state.cursor.barIndex.coerceIn(0, state.bars.lastIndex)
+                    val safeE = (state.cursor.eventIndex + delta).coerceIn(0, state.bars[b].events.lastIndex)
+                    state.copy(cursor = state.cursor.copy(barIndex = b, eventIndex = safeE))
                 }
-                e = e.coerceAtMost(bars[b].events.lastIndex)
-            } else if (delta < 0) {
+            } else if (!curBar.isClosed) {
+                if (curBar.isUnderfull) {
+                    updateAndSync { state ->
+                        val b = state.cursor.barIndex.coerceIn(0, state.bars.lastIndex)
+                        val bar = state.bars[b]
+                        if (!bar.isUnderfull) return@updateAndSync state
+                        val newSlot = TabEvent(duration = state.activeDuration)
+                        val updatedEvents = bar.events + newSlot
+                        state.copy(
+                            bars = state.bars.toMutableList().apply {
+                                set(b, bar.copy(events = updatedEvents))
+                            },
+                            cursor = state.cursor.copy(barIndex = b, eventIndex = updatedEvents.lastIndex)
+                        )
+                    }
+                } else {
+                    _uiState.update { state ->
+                        val b = state.cursor.barIndex.coerceIn(0, state.bars.lastIndex)
+                        state.copy(
+                            cursor = state.cursor.copy(
+                                barIndex = b,
+                                eventIndex = state.bars[b].events.lastIndex.coerceAtLeast(0)
+                            )
+                        )
+                    }
+                }
+            } else {
+                _uiState.update { state ->
+                    val curBars = state.bars
+                    var b = state.cursor.barIndex.coerceIn(0, curBars.lastIndex)
+                    var e = state.cursor.eventIndex + delta
+                    while (e >= curBars[b].events.size && b < curBars.lastIndex) {
+                        if (!curBars[b].isClosed) break
+                        e -= curBars[b].events.size
+                        b++
+                    }
+                    e = e.coerceAtMost(curBars[b].events.lastIndex)
+                    state.copy(cursor = state.cursor.copy(barIndex = b, eventIndex = e))
+                }
+            }
+        } else {
+            _uiState.update { state ->
+                val curBars = state.bars
+                var b = state.cursor.barIndex.coerceIn(0, curBars.lastIndex)
+                var e = state.cursor.eventIndex + delta
                 while (e < 0 && b > 0) {
                     b--
-                    e += bars[b].events.size
+                    e += curBars[b].events.size
                 }
                 e = e.coerceAtLeast(0)
+                state.copy(cursor = state.cursor.copy(barIndex = b, eventIndex = e))
             }
-            val targetEvent = bars[b].events[e]
-            state.copy(
-                cursor = state.cursor.copy(barIndex = b, eventIndex = e),
-                activeDuration = targetEvent.duration
-            )
         }
     }
 
@@ -424,20 +468,40 @@ class RiffViewModel(
                 put(cur.stringIndex, updatedNote)
             }
             val updatedEvents = bar.events.toMutableList().apply {
-                set(cur.eventIndex, event.copy(notes = updatedNotes))
+                set(
+                    cur.eventIndex,
+                    event.copy(
+                        duration = state.activeDuration,
+                        notes = updatedNotes,
+                        isExplicitRest = false
+                    )
+                )
             }
+            val normalizedEvents = normalizeBarSlots(updatedEvents, bar.targetTicks)
 
-            previewToPlay = Triple(cur.stringIndex, updatedNote, event.duration)
+            previewToPlay = Triple(cur.stringIndex, updatedNote, state.activeDuration)
 
             state.copy(
                 bars = state.bars.toMutableList().apply {
-                    set(cur.barIndex, bar.copy(events = updatedEvents))
-                }
+                    set(cur.barIndex, bar.copy(events = normalizedEvents))
+                },
+                cursor = cur.copy(eventIndex = cur.eventIndex.coerceIn(0, normalizedEvents.lastIndex))
             )
         }
 
         previewToPlay?.let { (strIdx, note, dur) ->
             audioEngine.previewNote(strIdx, note, dur)
+        }
+    }
+
+    fun clearNoteInBar(barIndex: Int) {
+        if (_uiState.value.cursor.barIndex == barIndex) {
+            clearCurrentString()
+        } else {
+            val targetBar = _uiState.value.bars.getOrNull(barIndex) ?: return
+            if (targetBar.events.isNotEmpty()) {
+                selectCell(barIndex, 0, _uiState.value.cursor.stringIndex)
+            }
         }
     }
 
@@ -451,7 +515,13 @@ class RiffViewModel(
 
             val updatedNotes = event.notes.toMutableMap().apply { remove(cur.stringIndex) }
             val updatedEvents = bar.events.toMutableList().apply {
-                set(cur.eventIndex, event.copy(notes = updatedNotes))
+                set(
+                    cur.eventIndex,
+                    event.copy(
+                        notes = updatedNotes,
+                        isExplicitRest = if (updatedNotes.isEmpty()) false else event.isExplicitRest
+                    )
+                )
             }
             state.copy(
                 bars = state.bars.toMutableList().apply {
@@ -467,13 +537,23 @@ class RiffViewModel(
             val cur = state.cursor
             val bar = state.bars.getOrNull(cur.barIndex) ?: return@updateAndSync state
             val event = bar.events.getOrNull(cur.eventIndex) ?: return@updateAndSync state
+            val nextExplicitRest = !(event.isRest && event.isExplicitRest)
             val updatedEvents = bar.events.toMutableList().apply {
-                set(cur.eventIndex, event.copy(notes = emptyMap()))
+                set(
+                    cur.eventIndex,
+                    event.copy(
+                        duration = state.activeDuration,
+                        notes = emptyMap(),
+                        isExplicitRest = nextExplicitRest
+                    )
+                )
             }
+            val normalizedEvents = normalizeBarSlots(updatedEvents, bar.targetTicks)
             state.copy(
                 bars = state.bars.toMutableList().apply {
-                    set(cur.barIndex, bar.copy(events = updatedEvents))
-                }
+                    set(cur.barIndex, bar.copy(events = normalizedEvents))
+                },
+                cursor = cur.copy(eventIndex = cur.eventIndex.coerceIn(0, normalizedEvents.lastIndex))
             )
         }
     }
@@ -488,15 +568,9 @@ class RiffViewModel(
             val updatedEvents = bar.events.toMutableList().apply {
                 add(insertIdx, newSlot)
             }
-            val newTotalTicks = updatedEvents.sumOf { it.duration.ticks }
-            val updatedTimeSig = if (newTotalTicks > bar.targetTicks) {
-                TimeSignature.fromTotalTicks(newTotalTicks, bar.timeSignature.denominator)
-            } else {
-                bar.timeSignature
-            }
             state.copy(
                 bars = state.bars.toMutableList().apply {
-                    set(cur.barIndex, bar.copy(timeSignature = updatedTimeSig, events = updatedEvents))
+                    set(cur.barIndex, bar.copy(events = updatedEvents))
                 },
                 cursor = cur.copy(eventIndex = insertIdx),
                 isSelecting = false,
@@ -511,18 +585,10 @@ class RiffViewModel(
             val cur = state.cursor
             val bar = state.bars.getOrNull(cur.barIndex) ?: return@updateAndSync state
             if (bar.events.size <= 1) {
-                val cleared = bar.events.toMutableList().apply {
-                    set(0, TabEvent(duration = state.activeDuration))
-                }
-                val newTotalTicks = cleared.sumOf { it.duration.ticks }
-                val updatedTimeSig = if (bar.isClosed || newTotalTicks > bar.targetTicks) {
-                    TimeSignature.fromTotalTicks(newTotalTicks, bar.timeSignature.denominator)
-                } else {
-                    bar.timeSignature
-                }
+                val cleared = listOf(TabEvent(duration = state.activeDuration))
                 return@updateAndSync state.copy(
                     bars = state.bars.toMutableList().apply {
-                        set(cur.barIndex, bar.copy(timeSignature = updatedTimeSig, events = cleared))
+                        set(cur.barIndex, bar.copy(events = cleared))
                     },
                     isSelecting = false,
                     selectionRange = null
@@ -530,18 +596,11 @@ class RiffViewModel(
             }
             val updatedEvents = bar.events.toMutableList().apply { removeAt(cur.eventIndex) }
             val nextIdx = cur.eventIndex.coerceIn(0, updatedEvents.lastIndex)
-            val newTotalTicks = updatedEvents.sumOf { it.duration.ticks }
-            val updatedTimeSig = if (bar.isClosed || newTotalTicks > bar.targetTicks) {
-                TimeSignature.fromTotalTicks(newTotalTicks, bar.timeSignature.denominator)
-            } else {
-                bar.timeSignature
-            }
             state.copy(
                 bars = state.bars.toMutableList().apply {
-                    set(cur.barIndex, bar.copy(timeSignature = updatedTimeSig, events = updatedEvents))
+                    set(cur.barIndex, bar.copy(events = updatedEvents))
                 },
                 cursor = cur.copy(eventIndex = nextIdx),
-                activeDuration = updatedEvents[nextIdx].duration,
                 isSelecting = false,
                 selectionRange = null
             )
@@ -561,14 +620,23 @@ class RiffViewModel(
                 put(cur.stringIndex, updatedNote)
             }
             val updatedEvents = bar.events.toMutableList().apply {
-                set(cur.eventIndex, event.copy(notes = updatedNotes))
+                set(
+                    cur.eventIndex,
+                    event.copy(
+                        duration = state.activeDuration,
+                        notes = updatedNotes,
+                        isExplicitRest = false
+                    )
+                )
             }
-            preview = Triple(cur.stringIndex, updatedNote, event.duration)
+            val normalizedEvents = normalizeBarSlots(updatedEvents, bar.targetTicks)
+            preview = Triple(cur.stringIndex, updatedNote, state.activeDuration)
 
             state.copy(
                 bars = state.bars.toMutableList().apply {
-                    set(cur.barIndex, bar.copy(events = updatedEvents))
-                }
+                    set(cur.barIndex, bar.copy(events = normalizedEvents))
+                },
+                cursor = cur.copy(eventIndex = cur.eventIndex.coerceIn(0, normalizedEvents.lastIndex))
             )
         }
         preview?.let { (strIdx, note, dur) ->
@@ -624,11 +692,13 @@ class RiffViewModel(
             val updatedEvents = bar.events.toMutableList().apply {
                 set(cur.eventIndex, event.copy(duration = desiredDuration))
             }
+            val normalizedEvents = normalizeBarSlots(updatedEvents, bar.targetTicks)
 
             state.copy(
                 bars = state.bars.toMutableList().apply {
-                    set(cur.barIndex, bar.copy(events = updatedEvents))
+                    set(cur.barIndex, bar.copy(events = normalizedEvents))
                 },
+                cursor = cur.copy(eventIndex = cur.eventIndex.coerceIn(0, normalizedEvents.lastIndex)),
                 activeDuration = desiredDuration
             )
         }
@@ -638,8 +708,8 @@ class RiffViewModel(
         lastDigitCursor = null
         updateAndSync { state ->
             val bar = state.bars.getOrNull(barIndex) ?: return@updateAndSync state
-            val allRests = bar.events.all { it.isRest }
-            val updatedBar = if (allRests) {
+            val hasNoFilledEvents = bar.events.none { it.isFilledForBar }
+            val updatedBar = if (hasNoFilledEvents) {
                 createEmptyBar(bar.id, bar.timeSignature, mode)
             } else {
                 bar.copy(gridMode = mode)
@@ -655,7 +725,7 @@ class RiffViewModel(
                 when (mode) {
                     BarGridMode.TRIPLET_EIGHTH -> NoteDuration(BaseDuration.EIGHTH, isTriplet = true)
                     BarGridMode.TRIPLET_SIXTEENTH -> NoteDuration(BaseDuration.SIXTEENTH, isTriplet = true)
-                    BarGridMode.STRAIGHT -> updatedBar.events[newCursor.eventIndex].duration
+                    BarGridMode.STRAIGHT -> state.activeDuration.copy(isTriplet = false)
                 }
             } else {
                 state.activeDuration
@@ -672,12 +742,39 @@ class RiffViewModel(
     fun fillBarWithRests(barIndex: Int) {
         updateAndSync { state ->
             val bar = state.bars.getOrNull(barIndex) ?: return@updateAndSync state
-            val missing = bar.targetTicks - bar.totalTicks
-            if (missing <= 0) return@updateAndSync state
-            val fill = buildRestFill(missing, preferTriplet = bar.gridMode != BarGridMode.STRAIGHT)
-            val updated = bar.copy(events = bar.events + fill)
+            if (!bar.isUnderfull) return@updateAndSync state
+
+            val lastFilledIdx = bar.events.indexOfLast { it.isFilledForBar }
+            val prefixEvents = if (lastFilledIdx >= 0) {
+                bar.events.subList(0, lastFilledIdx + 1).map { ev ->
+                    if (!ev.isFilledForBar) ev.copy(isExplicitRest = true) else ev
+                }
+            } else {
+                emptyList()
+            }
+
+            val prefixTicks = prefixEvents.sumOf { it.duration.ticks }
+            val missing = bar.targetTicks - prefixTicks
+            val finalEvents = if (missing > 0) {
+                prefixEvents + buildRestFill(
+                    ticks = missing,
+                    preferTriplet = bar.gridMode != BarGridMode.STRAIGHT,
+                    explicitRest = true
+                )
+            } else {
+                prefixEvents
+            }
+
+            val safeEvents = finalEvents.ifEmpty { bar.events }
+            val updated = bar.copy(events = safeEvents)
+            val updatedCursor = if (state.cursor.barIndex == barIndex) {
+                state.cursor.copy(eventIndex = state.cursor.eventIndex.coerceIn(0, safeEvents.lastIndex))
+            } else {
+                state.cursor
+            }
             state.copy(
-                bars = state.bars.toMutableList().apply { set(barIndex, updated) }
+                bars = state.bars.toMutableList().apply { set(barIndex, updated) },
+                cursor = updatedCursor
             )
         }
     }
@@ -686,7 +783,12 @@ class RiffViewModel(
         updateAndSync { state ->
             val bar = state.bars.getOrNull(barIndex) ?: return@updateAndSync state
             if (!bar.isOverfull) return@updateAndSync state
-            val trimmed = resizeEventsToTicks(bar.events, bar.targetTicks, bar.gridMode != BarGridMode.STRAIGHT)
+            val trimmed = resizeEventsToTicks(
+                events = bar.events,
+                targetTicks = bar.targetTicks,
+                preferTriplet = bar.gridMode != BarGridMode.STRAIGHT,
+                fillRemainderAsExplicitRest = true
+            )
             val updated = bar.copy(events = trimmed)
             val updatedCursor = if (state.cursor.barIndex == barIndex) {
                 state.cursor.copy(eventIndex = state.cursor.eventIndex.coerceIn(0, trimmed.lastIndex))
@@ -749,10 +851,15 @@ class RiffViewModel(
     fun setBarTimeSignature(barIndex: Int, timeSignature: TimeSignature) {
         updateAndSync { state ->
             val bar = state.bars.getOrNull(barIndex) ?: return@updateAndSync state
-            val updatedBar = if (bar.events.all { it.isRest }) {
+            val updatedBar = if (bar.events.none { it.isFilledForBar }) {
                 createEmptyBar(bar.id, timeSignature, bar.gridMode)
             } else {
-                val rebuilt = resizeEventsToTicks(bar.events, timeSignature.totalTicks, bar.gridMode != BarGridMode.STRAIGHT)
+                val rebuilt = resizeEventsToTicks(
+                    events = bar.events,
+                    targetTicks = timeSignature.totalTicks,
+                    preferTriplet = bar.gridMode != BarGridMode.STRAIGHT,
+                    fillRemainderAsExplicitRest = false
+                )
                 bar.copy(timeSignature = timeSignature, events = rebuilt)
             }
             val updatedBars = state.bars.toMutableList().apply {
@@ -770,14 +877,29 @@ class RiffViewModel(
         }
     }
 
+    private fun normalizeBarSlots(events: List<TabEvent>, targetTicks: Int): List<TabEvent> {
+        val lastFilledIdx = events.indexOfLast { it.isFilledForBar }
+        if (lastFilledIdx < 0) return events
+        val filledTicks = events.sumOf { if (it.isFilledForBar) it.duration.ticks else 0 }
+        return if (filledTicks >= targetTicks && lastFilledIdx < events.lastIndex) {
+            events.subList(0, lastFilledIdx + 1)
+        } else {
+            events
+        }
+    }
+
     private fun resizeEventsToTicks(
         events: List<TabEvent>,
         targetTicks: Int,
-        preferTriplet: Boolean = false
+        preferTriplet: Boolean = false,
+        fillRemainderAsExplicitRest: Boolean = false
     ): List<TabEvent> {
+        val lastFilledIdx = events.indexOfLast { it.isFilledForBar }
+        val sourceEvents = if (lastFilledIdx >= 0) events.subList(0, lastFilledIdx + 1) else emptyList()
         val result = mutableListOf<TabEvent>()
         var acc = 0
-        for (ev in events) {
+        for (ev in sourceEvents) {
+            if (!ev.isFilledForBar) continue
             if (acc + ev.duration.ticks <= targetTicks) {
                 result.add(ev)
                 acc += ev.duration.ticks
@@ -787,12 +909,16 @@ class RiffViewModel(
         }
         val rem = targetTicks - acc
         if (rem > 0) {
-            result.addAll(buildRestFill(rem, preferTriplet))
+            result.addAll(buildRestFill(rem, preferTriplet, explicitRest = fillRemainderAsExplicitRest))
         }
-        return result
+        return result.ifEmpty { listOf(TabEvent(duration = NoteDuration(BaseDuration.QUARTER))) }
     }
 
-    fun buildRestFill(ticks: Int, preferTriplet: Boolean = false): List<TabEvent> {
+    fun buildRestFill(
+        ticks: Int,
+        preferTriplet: Boolean = false,
+        explicitRest: Boolean = false
+    ): List<TabEvent> {
         val list = mutableListOf<TabEvent>()
         var rem = ticks
         while (rem > 0) {
@@ -807,12 +933,13 @@ class RiffViewModel(
                 rem >= 18 && rem % 6 == 0 -> NoteDuration(BaseDuration.EIGHTH, isDotted = true)
                 rem >= 16 && rem % 8 == 0 && rem % 12 != 0 -> NoteDuration(BaseDuration.EIGHTH, isTriplet = true)
                 rem >= 12 -> NoteDuration(BaseDuration.EIGHTH)
+                rem >= 9 && rem % 3 == 0 && rem % 6 != 0 -> NoteDuration(BaseDuration.SIXTEENTH, isDotted = true)
                 rem >= 8 && rem % 8 == 0 -> NoteDuration(BaseDuration.EIGHTH, isTriplet = true)
                 rem >= 6 -> NoteDuration(BaseDuration.SIXTEENTH)
                 rem >= 4 && rem % 4 == 0 -> NoteDuration(BaseDuration.SIXTEENTH, isTriplet = true)
                 else -> NoteDuration(BaseDuration.THIRTY_SECOND)
             }
-            list.add(TabEvent(d, emptyMap()))
+            list.add(TabEvent(d, emptyMap(), isExplicitRest = explicitRest))
             rem -= d.ticks
             if (d.ticks <= 0) break
         }

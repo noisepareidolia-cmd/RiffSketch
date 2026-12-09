@@ -174,25 +174,33 @@ val BaseDuration.supportsTriplet: Boolean
         this == BaseDuration.SIXTEENTH
 
 fun formatTicksAsFraction(absTicks: Int): String {
-    return when (absTicks) {
-        96 -> "1/1"
-        72 -> "1/2."
-        48 -> "1/2"
-        36 -> "1/4."
-        32 -> "1/2₃"
-        24 -> "1/4"
-        18 -> "1/8."
-        16 -> "1/4₃"
-        12 -> "1/8"
-        9 -> "1/16."
-        8 -> "1/8₃"
-        6 -> "1/16"
-        4 -> "1/16₃"
-        3 -> "1/32"
-        else -> {
-            val beats = absTicks / 24.0
-            if (beats == beats.toInt().toDouble()) "${beats.toInt()}/4" else String.format("%.2f♩", beats)
+    if (absTicks <= 0) return "0"
+    when (absTicks) {
+        96 -> return "1/1"
+        48 -> return "1/2"
+        32 -> return "1/2₃"
+        24 -> return "1/4"
+        16 -> return "1/4₃"
+        12 -> return "1/8"
+        8 -> return "1/8₃"
+        6 -> return "1/16"
+        4 -> return "1/16₃"
+        3 -> return "1/32"
+    }
+    if (absTicks % 3 == 0) {
+        var num = absTicks / 3
+        var den = 32
+        while (num % 2 == 0 && den > 1) {
+            num /= 2
+            den /= 2
         }
+        return "$num/$den"
+    }
+    val beats = absTicks / 24.0
+    return if (beats == beats.toInt().toDouble()) {
+        "${beats.toInt()}/4"
+    } else {
+        String.format(java.util.Locale.US, "%.2f", beats).trimEnd('0').trimEnd('.') + "♩"
     }
 }
 
@@ -255,9 +263,12 @@ data class TabNote(
 
 data class TabEvent(
     val duration: NoteDuration = NoteDuration(BaseDuration.QUARTER),
-    val notes: Map<Int, TabNote> = emptyMap()
+    val notes: Map<Int, TabNote> = emptyMap(),
+    val isExplicitRest: Boolean = false
 ) {
     val isRest: Boolean get() = notes.isEmpty()
+    val shouldDrawRest: Boolean get() = notes.isEmpty() && isExplicitRest
+    val isFilledForBar: Boolean get() = notes.isNotEmpty() || isExplicitRest
 }
 
 data class TabBar(
@@ -267,7 +278,7 @@ data class TabBar(
     val events: List<TabEvent>
 ) {
     val totalTicks: Int
-        get() = events.sumOf { it.duration.ticks }
+        get() = events.sumOf { if (it.isFilledForBar) it.duration.ticks else 0 }
 
     val targetTicks: Int
         get() = timeSignature.totalTicks

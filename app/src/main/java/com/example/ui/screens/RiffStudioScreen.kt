@@ -27,9 +27,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -145,7 +143,6 @@ fun RiffStudioScreen(
                             state = state,
                             strings = strings,
                             onBpmChange = viewModel::setBpm,
-                            onTogglePlay = viewModel::togglePlayback,
                             onToggleClick = viewModel::toggleClick,
                             onToggleTonePanel = viewModel::toggleTonePanel,
                             onSelectTuning = viewModel::setTuning,
@@ -198,6 +195,7 @@ fun RiffStudioScreen(
                             onGridModeChange = { viewModel.setBarGridMode(barIndex, it) },
                             onFillRests = { viewModel.fillBarWithRests(barIndex) },
                             onTrimToMeter = { viewModel.trimBarToMeter(barIndex) },
+                            onClearNote = { viewModel.clearNoteInBar(barIndex) },
                             onClearBar = { viewModel.clearBar(barIndex) },
                             onDeleteBar = { viewModel.removeBar(barIndex) },
                             onCellClick = { eventIdx, strIdx ->
@@ -235,10 +233,12 @@ fun RiffStudioScreen(
                 GuitarProInputDock(
                     activeDuration = state.activeDuration,
                     currentNote = curNote,
+                    isPlaying = state.isPlaying,
                     isSelecting = state.isSelecting,
                     selectedCount = selectedCount,
                     clipboardCount = state.clipboardEvents.size,
                     strings = strings,
+                    onTogglePlay = viewModel::togglePlayback,
                     onMoveHorizontal = viewModel::moveCursorHorizontal,
                     onMoveVertical = viewModel::moveCursorVertical,
                     onInsertSlot = viewModel::insertEventSlotAfterCursor,
@@ -259,7 +259,6 @@ fun RiffStudioScreen(
                     onToggleTriplet = viewModel::toggleTriplet,
                     onToggleTechnique = viewModel::toggleTechnique,
                     onEnterFretDigit = { viewModel.enterFretDigit(it) },
-                    onClearString = viewModel::clearCurrentString,
                     onMakeRest = viewModel::makeCurrentEventRest
                 )
             }
@@ -432,7 +431,6 @@ private fun TransportHeaderPanel(
     state: TabEditorUiState,
     strings: AppStrings,
     onBpmChange: (Int) -> Unit,
-    onTogglePlay: () -> Unit,
     onToggleClick: () -> Unit,
     onToggleTonePanel: () -> Unit,
     onSelectTuning: (GuitarTuning) -> Unit,
@@ -478,42 +476,19 @@ private fun TransportHeaderPanel(
             )
         }
 
-        // Row 2: [▶ Грати] [🔔 Клік] [🎛 Звук] [Строй ▾]
+        // Row 2: [🔔 Клік] [🎛 Звук] [Строй ▾] — symmetrical 3 equal columns, 40.dp height
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             SketchyButton(
-                onClick = onTogglePlay,
-                inverted = true,
-                minHeight = 40.dp,
-                modifier = Modifier
-                    .weight(1.0f)
-                    .testTag("play_button")
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = if (state.isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        tint = if (state.isPlaying) AccentRust else PaperSurface,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (state.isPlaying) strings.stop else strings.play,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                        color = PaperSurface
-                    )
-                }
-            }
-
-            SketchyButton(
                 onClick = onToggleClick,
                 inverted = state.clickEnabled,
                 minHeight = 40.dp,
+                contentPadding = PaddingValues(horizontal = 6.dp),
                 modifier = Modifier
-                    .weight(0.82f)
+                    .weight(1f)
                     .testTag("click_button")
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -523,11 +498,13 @@ private fun TransportHeaderPanel(
                         tint = if (state.clickEnabled) PaperSurface else InkBlack,
                         modifier = Modifier.size(15.dp)
                     )
-                    Spacer(modifier = Modifier.width(3.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = strings.clickLabel,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
-                        color = if (state.clickEnabled) PaperSurface else InkBlack
+                        color = if (state.clickEnabled) PaperSurface else InkBlack,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -536,8 +513,9 @@ private fun TransportHeaderPanel(
                 onClick = onToggleTonePanel,
                 inverted = state.showTonePanel,
                 minHeight = 40.dp,
+                contentPadding = PaddingValues(horizontal = 6.dp),
                 modifier = Modifier
-                    .weight(0.82f)
+                    .weight(1f)
                     .testTag("tone_panel_button")
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -547,11 +525,13 @@ private fun TransportHeaderPanel(
                         tint = if (state.showTonePanel) PaperSurface else InkBlack,
                         modifier = Modifier.size(15.dp)
                     )
-                    Spacer(modifier = Modifier.width(3.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = strings.tonePanelLabel,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
-                        color = if (state.showTonePanel) PaperSurface else InkBlack
+                        color = if (state.showTonePanel) PaperSurface else InkBlack,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -560,11 +540,12 @@ private fun TransportHeaderPanel(
                 selectedLabel = state.tuning.displayName,
                 items = GuitarTuning.entries.map { it to it.displayName },
                 onSelect = onSelectTuning,
-                modifier = Modifier.width(104.dp)
+                height = 40.dp,
+                modifier = Modifier.weight(1f)
             )
         }
 
-        // Row 3: [💾 Зберегти] [📂 Рифи (N)] [+ Новий]
+        // Row 3: [💾 Зберегти] [📂 Рифи (N)] [+ Новий] — symmetrical 3 equal columns, 38.dp height
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -572,8 +553,8 @@ private fun TransportHeaderPanel(
         ) {
             SketchyButton(
                 onClick = onOpenSave,
-                minHeight = 36.dp,
-                contentPadding = PaddingValues(horizontal = 8.dp),
+                minHeight = 38.dp,
+                contentPadding = PaddingValues(horizontal = 6.dp),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("save_riff_button")
@@ -590,7 +571,8 @@ private fun TransportHeaderPanel(
                         text = strings.saveButton,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
                         color = InkBlack,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -598,10 +580,10 @@ private fun TransportHeaderPanel(
             SketchyButton(
                 onClick = onOpenLibrary,
                 hatched = state.savedRiffs.isNotEmpty(),
-                minHeight = 36.dp,
-                contentPadding = PaddingValues(horizontal = 8.dp),
+                minHeight = 38.dp,
+                contentPadding = PaddingValues(horizontal = 6.dp),
                 modifier = Modifier
-                    .weight(1.1f)
+                    .weight(1f)
                     .testTag("saved_riffs_button")
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -616,17 +598,18 @@ private fun TransportHeaderPanel(
                         text = strings.riffsButton(state.savedRiffs.size),
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
                         color = InkBlack,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
             SketchyButton(
                 onClick = onNewRiff,
-                minHeight = 36.dp,
-                contentPadding = PaddingValues(horizontal = 8.dp),
+                minHeight = 38.dp,
+                contentPadding = PaddingValues(horizontal = 6.dp),
                 modifier = Modifier
-                    .weight(0.85f)
+                    .weight(1f)
                     .testTag("new_riff_button")
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -641,7 +624,8 @@ private fun TransportHeaderPanel(
                         text = strings.newRiffButton,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
                         color = InkBlack,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "RiffSketch"
+rootProject.name = "RiffNote"
 
 include(":app")

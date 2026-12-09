@@ -186,7 +186,7 @@ fun SaveRiffDialog(
                         inverted = true,
                         minHeight = 40.dp,
                         modifier = Modifier
-                            .weight(1.2f)
+                            .weight(1f)
                             .testTag("save_riff_confirm_button")
                     ) {
                         Text(

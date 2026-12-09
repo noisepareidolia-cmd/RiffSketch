@@ -15,10 +15,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ContentCopy
@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.HighlightAlt
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.BaseDuration
@@ -52,6 +55,7 @@ import com.example.model.NoteDuration
 import com.example.model.TabNote
 import com.example.model.TechniqueType
 import com.example.ui.strings.AppStrings
+import com.example.ui.theme.AccentRust
 import com.example.ui.theme.InkBlack
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.PaperBackground
@@ -61,10 +65,12 @@ import com.example.ui.theme.PaperSurface
 fun GuitarProInputDock(
     activeDuration: NoteDuration,
     currentNote: TabNote?,
+    isPlaying: Boolean,
     isSelecting: Boolean,
     selectedCount: Int,
     clipboardCount: Int,
     strings: AppStrings,
+    onTogglePlay: () -> Unit,
     onMoveHorizontal: (Int) -> Unit,
     onMoveVertical: (Int) -> Unit,
     onInsertSlot: () -> Unit,
@@ -77,7 +83,6 @@ fun GuitarProInputDock(
     onToggleTriplet: () -> Unit,
     onToggleTechnique: (TechniqueType) -> Unit,
     onEnterFretDigit: (Int) -> Unit,
-    onClearString: () -> Unit,
     onMakeRest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -90,50 +95,72 @@ fun GuitarProInputDock(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // Row 1: D-pad + Add/Remove Slot + Rest + Clear
+        // Row 1: 8 symmetrical equal-width, equal-height (34.dp) action & navigation buttons
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            SketchyButton(
+                onClick = onTogglePlay,
+                inverted = true,
+                minHeight = 34.dp,
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = if (isPlaying) strings.stop else strings.play }
+                    .testTag("play_button")
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = if (isPlaying) AccentRust else PaperSurface,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
 
             SmallDockIconButton(
                 onClick = { onMoveHorizontal(-1) },
                 contentDescription = strings.prevNoteDesc,
-                modifier = Modifier.testTag("cursor_left_button")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("cursor_left_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, tint = InkBlack, modifier = Modifier.size(17.dp))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, tint = InkBlack, modifier = Modifier.size(18.dp))
             }
 
             SmallDockIconButton(
                 onClick = { onMoveVertical(-1) },
-                contentDescription = strings.stringUpDesc
+                contentDescription = strings.stringUpDesc,
+                modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Filled.KeyboardArrowUp, null, tint = InkBlack, modifier = Modifier.size(17.dp))
+                Icon(Icons.Filled.KeyboardArrowUp, null, tint = InkBlack, modifier = Modifier.size(18.dp))
             }
 
             SmallDockIconButton(
                 onClick = { onMoveVertical(1) },
-                contentDescription = strings.stringDownDesc
+                contentDescription = strings.stringDownDesc,
+                modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Filled.KeyboardArrowDown, null, tint = InkBlack, modifier = Modifier.size(17.dp))
+                Icon(Icons.Filled.KeyboardArrowDown, null, tint = InkBlack, modifier = Modifier.size(18.dp))
             }
 
             SmallDockIconButton(
                 onClick = { onMoveHorizontal(1) },
                 contentDescription = strings.nextNoteDesc,
-                modifier = Modifier.testTag("cursor_right_button")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("cursor_right_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = InkBlack, modifier = Modifier.size(17.dp))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = InkBlack, modifier = Modifier.size(18.dp))
             }
-
-            Spacer(modifier = Modifier.weight(1f))
 
             SketchyButton(
                 onClick = onInsertSlot,
-                minHeight = 32.dp,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                minHeight = 34.dp,
+                contentPadding = PaddingValues(0.dp),
                 modifier = Modifier
+                    .weight(1f)
                     .semantics { contentDescription = strings.addSlotButton }
                     .testTag("insert_slot_button")
             ) {
@@ -152,9 +179,10 @@ fun GuitarProInputDock(
 
             SketchyButton(
                 onClick = onRemoveSlot,
-                minHeight = 32.dp,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                minHeight = 34.dp,
+                contentPadding = PaddingValues(0.dp),
                 modifier = Modifier
+                    .weight(1f)
                     .semantics { contentDescription = strings.removeSlotButton }
                     .testTag("remove_slot_button")
             ) {
@@ -173,25 +201,18 @@ fun GuitarProInputDock(
 
             SketchyButton(
                 onClick = onMakeRest,
-                minHeight = 32.dp,
-                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 2.dp),
+                minHeight = 34.dp,
+                contentPadding = PaddingValues(0.dp),
                 modifier = Modifier
+                    .weight(1f)
                     .semantics { contentDescription = strings.restButton }
                     .testTag("rest_button")
             ) {
                 QuarterRestGlyph(color = InkBlack)
             }
-
-            SmallDockIconButton(
-                onClick = onClearString,
-                contentDescription = strings.deleteNoteDesc,
-                modifier = Modifier.testTag("clear_note_button")
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Backspace, null, tint = InkBlack, modifier = Modifier.size(15.dp))
-            }
         }
 
-        // Selection & Clipboard row: Select range / Copy / Paste further in bar
+        // Row 2: 3 symmetrical equal-width selection & clipboard buttons (32.dp height)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -200,7 +221,7 @@ fun GuitarProInputDock(
             SketchyButton(
                 onClick = onToggleSelecting,
                 inverted = isSelecting,
-                minHeight = 30.dp,
+                minHeight = 32.dp,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -220,14 +241,15 @@ fun GuitarProInputDock(
                         text = if (isSelecting) strings.selectingBadge(selectedCount) else strings.selectNotesButton,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
                         color = if (isSelecting) PaperSurface else InkBlack,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
             SketchyButton(
                 onClick = onCopyNotes,
-                minHeight = 30.dp,
+                minHeight = 32.dp,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -247,7 +269,8 @@ fun GuitarProInputDock(
                         text = strings.copyNotesButton(selectedCount),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
                         color = InkBlack,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -255,7 +278,7 @@ fun GuitarProInputDock(
             SketchyButton(
                 onClick = onPasteNotes,
                 enabled = clipboardCount > 0,
-                minHeight = 30.dp,
+                minHeight = 32.dp,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -275,22 +298,24 @@ fun GuitarProInputDock(
                         text = strings.pasteNotesButton(clipboardCount),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
                         color = if (clipboardCount > 0) InkBlack else InkMuted,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
-        // Row 2: All 6 durations + Dot (•) + Triplet (3) ALWAYS visible on screen (no scroll hiding!)
+        // Row 3: 8 equal-width, equal-height (32.dp) duration & modifier buttons aligning with Row 1
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             BaseDuration.entries.forEach { base ->
                 val selected = activeDuration.base == base
                 DockChip(
                     label = base.label,
                     selected = selected,
+                    horizontalPadding = 1.dp,
                     onClick = { onSelectBaseDuration(base) },
                     modifier = Modifier
                         .weight(1f)
@@ -301,23 +326,25 @@ fun GuitarProInputDock(
                 label = "•",
                 selected = activeDuration.isDotted,
                 enabled = true,
+                horizontalPadding = 1.dp,
                 onClick = onToggleDotted,
                 modifier = Modifier
-                    .weight(0.78f)
+                    .weight(1f)
                     .testTag("dur_dotted")
             )
             DockChip(
                 label = "3",
                 selected = activeDuration.isTriplet,
                 enabled = true,
+                horizontalPadding = 1.dp,
                 onClick = onToggleTriplet,
                 modifier = Modifier
-                    .weight(0.78f)
+                    .weight(1f)
                     .testTag("dur_triplet")
             )
         }
 
-        // Row 3: Guitar Pro Playing Techniques
+        // Row 4: Guitar Pro Playing Techniques with uniform min-width & 32.dp height
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -327,15 +354,19 @@ fun GuitarProInputDock(
                     LegatoDockChip(
                         selected = isActive,
                         onClick = { onToggleTechnique(tech) },
-                        modifier = Modifier.testTag("tech_${tech.name.lowercase()}")
+                        modifier = Modifier
+                            .widthIn(min = 42.dp)
+                            .testTag("tech_${tech.name.lowercase()}")
                     )
                 } else {
                     DockChip(
                         label = tech.shortLabel,
                         selected = isActive,
                         onClick = { onToggleTechnique(tech) },
-                        horizontalPadding = 9.dp,
-                        modifier = Modifier.testTag("tech_${tech.name.lowercase()}")
+                        horizontalPadding = 8.dp,
+                        modifier = Modifier
+                            .widthIn(min = 42.dp)
+                            .testTag("tech_${tech.name.lowercase()}")
                     )
                 }
             }
@@ -384,7 +415,7 @@ private fun DockChip(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .height(30.dp)
+            .height(32.dp)
             .background(
                 when {
                     !enabled -> PaperBackground
@@ -426,7 +457,7 @@ private fun LegatoDockChip(
     Column(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .height(30.dp)
+            .height(32.dp)
             .background(if (selected) InkBlack else PaperSurface)
             .sketchyBorder(strokeColor = InkBlack, doubleStroke = false)
             .clickable(onClick = onClick)
@@ -530,7 +561,7 @@ private fun SmallDockIconButton(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .size(32.dp)
+            .height(34.dp)
             .semantics { this.contentDescription = contentDescription }
             .background(PaperSurface)
             .sketchyBorder(doubleStroke = false)

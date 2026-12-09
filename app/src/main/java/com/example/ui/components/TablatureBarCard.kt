@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -85,6 +86,7 @@ fun TablatureBarCard(
     onGridModeChange: (BarGridMode) -> Unit,
     onFillRests: () -> Unit,
     onTrimToMeter: () -> Unit,
+    onClearNote: () -> Unit,
     onClearBar: () -> Unit,
     onDeleteBar: () -> Unit,
     onCellClick: (eventIndex: Int, stringIndex: Int) -> Unit,
@@ -102,11 +104,11 @@ fun TablatureBarCard(
             .sketchyBorder(doubleStroke = true)
             .padding(10.dp)
     ) {
-        // Bar Header Row: Такт N, Time Signature, Triplet Grid Selector, Copy, Clear, Delete
+        // Bar Header Row: Такт N, Time Signature, Triplet Grid Selector, Delete Note, Clear Bar, Delete Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = strings.barTitle(barIndex + 1),
@@ -118,7 +120,8 @@ fun TablatureBarCard(
                 selectedLabel = bar.timeSignature.label,
                 items = timeSigItems,
                 onSelect = onTimeSignatureChange,
-                modifier = Modifier.width(72.dp)
+                height = 32.dp,
+                modifier = Modifier.width(64.dp)
             )
 
             SketchyDropdownBox(
@@ -126,12 +129,31 @@ fun TablatureBarCard(
                 items = gridItems,
                 onSelect = onGridModeChange,
                 inverted = bar.gridMode != BarGridMode.STRAIGHT,
+                height = 32.dp,
                 modifier = Modifier
-                    .width(84.dp)
+                    .width(78.dp)
                     .testTag("bar_grid_dropdown_$barIndex")
             )
 
             Spacer(modifier = Modifier.weight(1f))
+
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(32.dp)
+                    .background(PaperSurface)
+                    .sketchyBorder(doubleStroke = false)
+                    .clickable(onClick = onClearNote)
+                    .testTag("bar_clear_note_button_$barIndex"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Backspace,
+                    contentDescription = strings.deleteNoteDesc,
+                    tint = InkBlack,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -166,7 +188,7 @@ fun TablatureBarCard(
                         imageVector = Icons.Filled.DeleteOutline,
                         contentDescription = strings.deleteBarDesc,
                         tint = InkBlack,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
@@ -211,7 +233,7 @@ private fun BarCalculatorStrip(
     val filledBeatsText = if (filledBeats == filledBeats.toInt().toDouble()) {
         filledBeats.toInt().toString()
     } else {
-        String.format("%.2f", filledBeats).trimEnd('0').trimEnd('.')
+        String.format(java.util.Locale.US, "%.2f", filledBeats).trimEnd('0').trimEnd('.')
     }
     val targetBeats = bar.timeSignature.numerator
 
@@ -244,9 +266,9 @@ private fun BarCalculatorStrip(
             modifier = Modifier.size(14.dp)
         )
 
-        // Beat fraction readout: e.g. "4/4 • Закрито" or "3.5/4 • Не вистачає 1/8"
+        // Beat fraction readout: e.g. "4/4 доль • Закрито" or "2/4 доль • Не вистачає 1/2"
         Text(
-            text = "$filledBeatsText/$targetBeats • $statusText",
+            text = "$filledBeatsText/$targetBeats ${strings.beatsUnit} • $statusText",
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp
@@ -301,7 +323,8 @@ private fun BarCalculatorStrip(
                 modifier = Modifier
                     .background(InkBlack)
                     .clickable(onClick = onFillRests)
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .testTag("bar_fill_rests_button_${bar.id}"),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -633,7 +656,7 @@ private fun GuitarProTabStaff(
                                                 style = Stroke(width = 1.8.dp.toPx())
                                             )
                                         }
-                                        if (event.isRest) {
+                                        if (event.shouldDrawRest) {
                                             drawRestSymbol(
                                                 duration = event.duration,
                                                 center = Offset(size.width / 2f, size.height / 2f),
@@ -954,12 +977,6 @@ private fun DrawScope.drawRhythmicNotation(
                     center = Offset(cx + 5.dp.toPx(), beamBottomY - 3.dp.toPx())
                 )
             }
-        } else if (dur.isDotted) {
-            drawCircle(
-                color = inkColor,
-                radius = 1.8.dp.toPx(),
-                center = Offset(cx + 6.dp.toPx(), stemZoneTopY - 12.dp.toPx())
-            )
         }
     }
 
@@ -1092,8 +1109,9 @@ private fun DrawScope.drawStemFlag(cx: Float, bottomY: Float, flagCount: Int, co
 }
 
 private fun DrawScope.drawRestSymbol(duration: NoteDuration, center: Offset, color: Color) {
-    val bgW = 14.dp.toPx()
+    val bgW = if (duration.isDotted) 20.dp.toPx() else 14.dp.toPx()
     val bgH = 22.dp.toPx()
+    val glyphCenterX = if (duration.isDotted) center.x - 2.dp.toPx() else center.x
     drawRoundRect(
         color = PaperSurface,
         topLeft = Offset(center.x - bgW / 2f, center.y - bgH / 2f),
@@ -1103,40 +1121,52 @@ private fun DrawScope.drawRestSymbol(duration: NoteDuration, center: Offset, col
 
     when (duration.base) {
         BaseDuration.WHOLE -> {
-            drawRect(color = color, topLeft = Offset(center.x - 5.dp.toPx(), center.y - 1.dp.toPx()), size = Size(10.dp.toPx(), 4.5.dp.toPx()))
+            val lineY = center.y - 2.dp.toPx()
+            drawLine(color, Offset(glyphCenterX - 7.dp.toPx(), lineY), Offset(glyphCenterX + 7.dp.toPx(), lineY), strokeWidth = 1.3.dp.toPx())
+            drawRect(color = color, topLeft = Offset(glyphCenterX - 5.dp.toPx(), lineY), size = Size(10.dp.toPx(), 4.5.dp.toPx()))
         }
         BaseDuration.HALF -> {
-            drawRect(color = color, topLeft = Offset(center.x - 5.dp.toPx(), center.y - 4.5.dp.toPx()), size = Size(10.dp.toPx(), 4.5.dp.toPx()))
+            val lineY = center.y + 2.5.dp.toPx()
+            drawLine(color, Offset(glyphCenterX - 7.dp.toPx(), lineY), Offset(glyphCenterX + 7.dp.toPx(), lineY), strokeWidth = 1.3.dp.toPx())
+            drawRect(color = color, topLeft = Offset(glyphCenterX - 5.dp.toPx(), lineY - 4.5.dp.toPx()), size = Size(10.dp.toPx(), 4.5.dp.toPx()))
         }
         BaseDuration.QUARTER -> {
             val path = Path().apply {
-                moveTo(center.x - 2.dp.toPx(), center.y - 8.dp.toPx())
-                lineTo(center.x + 3.dp.toPx(), center.y - 3.dp.toPx())
-                lineTo(center.x - 2.5.dp.toPx(), center.y + 1.dp.toPx())
-                lineTo(center.x + 2.5.dp.toPx(), center.y + 5.dp.toPx())
-                quadraticTo(center.x - 2.5.dp.toPx(), center.y + 6.5.dp.toPx(), center.x - 0.5.dp.toPx(), center.y + 9.5.dp.toPx())
+                moveTo(glyphCenterX - 2.dp.toPx(), center.y - 8.dp.toPx())
+                lineTo(glyphCenterX + 3.dp.toPx(), center.y - 3.dp.toPx())
+                lineTo(glyphCenterX - 2.5.dp.toPx(), center.y + 1.dp.toPx())
+                lineTo(glyphCenterX + 2.5.dp.toPx(), center.y + 5.dp.toPx())
+                quadraticTo(glyphCenterX - 2.5.dp.toPx(), center.y + 6.5.dp.toPx(), glyphCenterX - 0.5.dp.toPx(), center.y + 9.5.dp.toPx())
             }
             drawPath(path = path, color = color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
         BaseDuration.EIGHTH -> {
-            drawLine(color, Offset(center.x + 3.dp.toPx(), center.y - 6.dp.toPx()), Offset(center.x - 2.5.dp.toPx(), center.y + 8.dp.toPx()), strokeWidth = 1.7.dp.toPx(), cap = StrokeCap.Round)
-            drawCircle(color, radius = 2.2.dp.toPx(), center = Offset(center.x - 2.dp.toPx(), center.y - 4.dp.toPx()))
-            drawLine(color, Offset(center.x - 1.dp.toPx(), center.y - 3.dp.toPx()), Offset(center.x + 3.dp.toPx(), center.y - 6.dp.toPx()), strokeWidth = 1.6.dp.toPx())
+            drawLine(color, Offset(glyphCenterX + 3.dp.toPx(), center.y - 6.dp.toPx()), Offset(glyphCenterX - 2.5.dp.toPx(), center.y + 8.dp.toPx()), strokeWidth = 1.7.dp.toPx(), cap = StrokeCap.Round)
+            drawCircle(color, radius = 2.2.dp.toPx(), center = Offset(glyphCenterX - 2.dp.toPx(), center.y - 4.dp.toPx()))
+            drawLine(color, Offset(glyphCenterX - 1.dp.toPx(), center.y - 3.dp.toPx()), Offset(glyphCenterX + 3.dp.toPx(), center.y - 6.dp.toPx()), strokeWidth = 1.6.dp.toPx())
         }
         BaseDuration.SIXTEENTH -> {
-            drawLine(color, Offset(center.x + 3.dp.toPx(), center.y - 7.dp.toPx()), Offset(center.x - 2.5.dp.toPx(), center.y + 8.dp.toPx()), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
-            drawCircle(color, radius = 2.dp.toPx(), center = Offset(center.x - 2.dp.toPx(), center.y - 5.dp.toPx()))
-            drawCircle(color, radius = 2.dp.toPx(), center = Offset(center.x - 3.dp.toPx(), center.y + 0.5.dp.toPx()))
-            drawLine(color, Offset(center.x - 1.dp.toPx(), center.y - 4.dp.toPx()), Offset(center.x + 3.dp.toPx(), center.y - 7.dp.toPx()), strokeWidth = 1.5.dp.toPx())
-            drawLine(color, Offset(center.x - 2.dp.toPx(), center.y + 1.5.dp.toPx()), Offset(center.x + 2.dp.toPx(), center.y - 1.dp.toPx()), strokeWidth = 1.5.dp.toPx())
+            drawLine(color, Offset(glyphCenterX + 3.dp.toPx(), center.y - 7.dp.toPx()), Offset(glyphCenterX - 2.5.dp.toPx(), center.y + 8.dp.toPx()), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+            drawCircle(color, radius = 2.dp.toPx(), center = Offset(glyphCenterX - 2.dp.toPx(), center.y - 5.dp.toPx()))
+            drawCircle(color, radius = 2.dp.toPx(), center = Offset(glyphCenterX - 3.dp.toPx(), center.y + 0.5.dp.toPx()))
+            drawLine(color, Offset(glyphCenterX - 1.dp.toPx(), center.y - 4.dp.toPx()), Offset(glyphCenterX + 3.dp.toPx(), center.y - 7.dp.toPx()), strokeWidth = 1.5.dp.toPx())
+            drawLine(color, Offset(glyphCenterX - 2.dp.toPx(), center.y + 1.5.dp.toPx()), Offset(glyphCenterX + 2.dp.toPx(), center.y - 1.dp.toPx()), strokeWidth = 1.5.dp.toPx())
         }
         BaseDuration.THIRTY_SECOND -> {
-            drawLine(color, Offset(center.x + 3.5.dp.toPx(), center.y - 8.dp.toPx()), Offset(center.x - 3.dp.toPx(), center.y + 9.dp.toPx()), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(color, Offset(glyphCenterX + 3.5.dp.toPx(), center.y - 8.dp.toPx()), Offset(glyphCenterX - 3.dp.toPx(), center.y + 9.dp.toPx()), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
             for (k in 0 until 3) {
                 val y = center.y - 6.dp.toPx() + k * 4.5.dp.toPx()
-                drawCircle(color, radius = 1.7.dp.toPx(), center = Offset(center.x - 2.dp.toPx() - k * 0.5.dp.toPx(), y))
-                drawLine(color, Offset(center.x - 1.dp.toPx() - k * 0.5.dp.toPx(), y + 1.dp.toPx()), Offset(center.x + 3.dp.toPx() - k * 0.5.dp.toPx(), y - 2.dp.toPx()), strokeWidth = 1.4.dp.toPx())
+                drawCircle(color, radius = 1.7.dp.toPx(), center = Offset(glyphCenterX - 2.dp.toPx() - k * 0.5.dp.toPx(), y))
+                drawLine(color, Offset(glyphCenterX - 1.dp.toPx() - k * 0.5.dp.toPx(), y + 1.dp.toPx()), Offset(glyphCenterX + 3.dp.toPx() - k * 0.5.dp.toPx(), y - 2.dp.toPx()), strokeWidth = 1.4.dp.toPx())
             }
         }
+    }
+
+    if (duration.isDotted) {
+        drawCircle(
+            color = color,
+            radius = 1.9.dp.toPx(),
+            center = Offset(glyphCenterX + 7.5.dp.toPx(), center.y - 1.dp.toPx())
+        )
     }
 }
