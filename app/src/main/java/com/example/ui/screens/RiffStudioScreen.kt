@@ -173,9 +173,10 @@ fun RiffStudioScreen(
                         key = { _, bar -> bar.id }
                     ) { barIndex, bar ->
                         val isSelectedBar = state.cursor.barIndex == barIndex
+                        val isPlayingBar = state.isPlaying && state.playingBarIndex == barIndex
                         val selectedEv = if (isSelectedBar) state.cursor.eventIndex else -1
                         val selectedStr = if (isSelectedBar) state.cursor.stringIndex else -1
-                        val playheadEv = if (state.playingBarIndex == barIndex) state.playingEventIndex else -1
+                        val playheadEv = if (isPlayingBar) state.playingEventIndex else -1
 
                         val selectedRange = state.selectionRange
                             ?.takeIf { it.barIndex == barIndex }
@@ -190,6 +191,7 @@ fun RiffStudioScreen(
                             selectedStringIndex = selectedStr,
                             selectedEventRange = selectedRange,
                             playingEventIndex = playheadEv,
+                            isPlayingBar = isPlayingBar,
                             canDeleteBar = state.bars.size > 1,
                             onTimeSignatureChange = { viewModel.setBarTimeSignature(barIndex, it) },
                             onGridModeChange = { viewModel.setBarGridMode(barIndex, it) },

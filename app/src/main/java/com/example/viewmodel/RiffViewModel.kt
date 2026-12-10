@@ -3,6 +3,7 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.audio.AudioPlaybackController
 import com.example.audio.AudioPlaybackSnapshot
 import com.example.audio.GuitarAudioEngine
 import com.example.data.RiffStorageRepository
@@ -30,10 +31,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class RiffViewModel(
-    private val repository: RiffStorageRepository? = null
+    private val repository: RiffStorageRepository? = null,
+    private val audioEngine: AudioPlaybackController = GuitarAudioEngine()
 ) : ViewModel() {
-
-    private val audioEngine = GuitarAudioEngine()
 
     private var lastDigitCursor: TabCursor? = null
     private var lastDigitTimeMs: Long = 0L
@@ -143,18 +143,49 @@ class RiffViewModel(
     }
 
     fun togglePlayback() {
-        val currentlyPlaying = _uiState.value.isPlaying
-        if (currentlyPlaying) {
-            audioEngine.stop()
-            _uiState.update { it.copy(isPlaying = false, playingBarIndex = -1, playingEventIndex = -1) }
+        val current = _uiState.value
+        if (current.isPlaying) {
+            stopPlayback()
         } else {
-            syncAudioSnapshot(_uiState.value)
-            _uiState.update { it.copy(isPlaying = true) }
-            audioEngine.start { barIdx, eventIdx ->
-                _uiState.update { state ->
-                    if (!state.isPlaying && barIdx >= 0) state
-                    else state.copy(playingBarIndex = barIdx, playingEventIndex = eventIdx)
-                }
+            val startBar = current.cursor.barIndex.coerceIn(0, (current.bars.size - 1).coerceAtLeast(0))
+            val barEvents = current.bars.getOrNull(startBar)?.events.orEmpty()
+            val startEvent = if (barEvents.isNotEmpty()) {
+                current.cursor.eventIndex.coerceIn(0, barEvents.lastIndex)
+            } else {
+                0
+            }
+            startPlaybackFrom(barIndex = startBar, eventIndex = startEvent)
+        }
+    }
+
+    private fun stopPlayback() {
+        audioEngine.stop()
+        _uiState.update { it.copy(isPlaying = false, playingBarIndex = -1, playingEventIndex = -1) }
+    }
+
+    private fun startPlaybackFrom(
+        barIndex: Int,
+        eventIndex: Int
+    ) {
+        val snapshot = _uiState.value
+        if (snapshot.bars.isEmpty()) return
+        val safeBar = barIndex.coerceIn(0, snapshot.bars.lastIndex)
+        val barEvents = snapshot.bars[safeBar].events
+        val safeEvent = if (barEvents.isNotEmpty()) eventIndex.coerceIn(0, barEvents.lastIndex) else 0
+
+        syncAudioSnapshot(snapshot)
+        _uiState.update { state ->
+            state.copy(
+                isPlaying = true,
+                playingBarIndex = safeBar,
+                playingEventIndex = safeEvent
+            )
+        }
+        audioEngine.start(startBarIndex = safeBar, startEventIndex = safeEvent) { barIdx, evIdx ->
+            _uiState.update { state ->
+                if (!state.isPlaying && barIdx >= 0) state
+                else if (barIdx < 0) state.copy(isPlaying = false, playingBarIndex = -1, playingEventIndex = -1)
+                else state.copy(playingBarIndex = barIdx, playingEventIndex = evIdx)
             }
         }
     }

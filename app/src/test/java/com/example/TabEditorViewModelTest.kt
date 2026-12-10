@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.audio.AudioPlaybackController
+import com.example.audio.AudioPlaybackSnapshot
 import com.example.data.RiffJsonSerializer
 import com.example.data.RiffStorageRepository
 import com.example.model.AppLanguage
@@ -7,8 +9,10 @@ import com.example.model.BarGridMode
 import com.example.model.BaseDuration
 import com.example.model.GuitarTuning
 import com.example.model.LoadedRiffData
+import com.example.model.NoteDuration
 import com.example.model.SavedRiffSummary
 import com.example.model.TabEditorUiState
+import com.example.model.TabNote
 import com.example.model.TechniqueType
 import com.example.model.TimeSignature
 import com.example.viewmodel.RiffViewModel
@@ -469,6 +473,62 @@ class TabEditorViewModelTest {
         vm.moveCursorHorizontal(1)
         assertEquals(1, vm.uiState.value.cursor.barIndex)
         assertEquals(lastEventIdx, vm.uiState.value.cursor.eventIndex)
+    }
+
+    @Test
+    fun `togglePlayback starts from exact cursor barIndex and eventIndex and stops cleanly`() {
+        val fakeAudio = FakeAudioPlaybackController()
+        val vm = RiffViewModel(audioEngine = fakeAudio)
+
+        // Place cursor at Bar 2 (index 2), slot 3 (index 3) and toggle Play -> starts at (2, 3)
+        vm.selectCell(barIndex = 2, eventIndex = 3, stringIndex = 4)
+        vm.togglePlayback()
+        assertTrue(vm.uiState.value.isPlaying)
+        assertEquals(2, fakeAudio.startedBarIndex)
+        assertEquals(3, fakeAudio.startedEventIndex)
+        assertEquals(2, vm.uiState.value.playingBarIndex)
+        assertEquals(3, vm.uiState.value.playingEventIndex)
+
+        // Second toggle stops playback
+        vm.togglePlayback()
+        assertFalse(vm.uiState.value.isPlaying)
+        assertEquals(-1, vm.uiState.value.playingBarIndex)
+        assertEquals(-1, vm.uiState.value.playingEventIndex)
+        assertTrue(fakeAudio.stoppedCount >= 1)
+
+        // Move cursor to Bar 1, slot 2 -> next togglePlayback starts from (1, 2)
+        vm.selectCell(barIndex = 1, eventIndex = 2, stringIndex = 5)
+        vm.togglePlayback()
+        assertTrue(vm.uiState.value.isPlaying)
+        assertEquals(1, fakeAudio.startedBarIndex)
+        assertEquals(2, fakeAudio.startedEventIndex)
+    }
+}
+
+private class FakeAudioPlaybackController : AudioPlaybackController {
+    var startedBarIndex: Int = -1
+    var startedEventIndex: Int = -1
+    var stoppedCount: Int = 0
+    private var callback: ((Int, Int) -> Unit)? = null
+
+    override fun updateSnapshot(newSnapshot: AudioPlaybackSnapshot) {}
+
+    override fun previewNote(stringIndex: Int, note: TabNote, duration: NoteDuration) {}
+
+    override fun start(
+        startBarIndex: Int,
+        startEventIndex: Int,
+        onEventChanged: (barIndex: Int, eventIndex: Int) -> Unit
+    ) {
+        startedBarIndex = startBarIndex
+        startedEventIndex = startEventIndex
+        callback = onEventChanged
+        onEventChanged(startBarIndex, startEventIndex)
+    }
+
+    override fun stop() {
+        stoppedCount++
+        callback?.invoke(-1, -1)
     }
 }
 

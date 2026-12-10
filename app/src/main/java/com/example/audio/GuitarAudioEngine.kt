@@ -182,12 +182,31 @@ private class ClickVoice {
     }
 }
 
-class GuitarAudioEngine {
+interface AudioPlaybackController {
+    fun updateSnapshot(newSnapshot: AudioPlaybackSnapshot)
+    fun previewNote(
+        stringIndex: Int,
+        note: TabNote,
+        duration: NoteDuration = NoteDuration(BaseDuration.QUARTER)
+    )
+    fun start(
+        startBarIndex: Int = 0,
+        startEventIndex: Int = 0,
+        onEventChanged: (barIndex: Int, eventIndex: Int) -> Unit
+    )
+    fun stop()
+}
+
+class GuitarAudioEngine : AudioPlaybackController {
     private val sampleRate = 44100
     @Volatile
     private var snapshot = AudioPlaybackSnapshot()
     @Volatile
     private var isLoopRunning = false
+    @Volatile
+    private var pendingSeek: Pair<Int, Int>? = null
+    @Volatile
+    private var eventCallback: ((Int, Int) -> Unit)? = null
 
     private var audioThread: Thread? = null
     private val voices = Array(16) { KarplusVoice() }
@@ -196,14 +215,14 @@ class GuitarAudioEngine {
     private val pendingPreviewLock = Any()
     private val pendingPreviews = ArrayDeque<Pair<Int, TabNote>>()
 
-    fun updateSnapshot(newSnapshot: AudioPlaybackSnapshot) {
+    override fun updateSnapshot(newSnapshot: AudioPlaybackSnapshot) {
         snapshot = newSnapshot
     }
 
-    fun previewNote(
+    override fun previewNote(
         stringIndex: Int,
         note: TabNote,
-        duration: NoteDuration = NoteDuration(BaseDuration.QUARTER)
+        duration: NoteDuration
     ) {
         if (note.tie) return
         synchronized(pendingPreviewLock) {
@@ -224,11 +243,13 @@ class GuitarAudioEngine {
                 trigger(stringIndex, freq, sampleRate, note, sec, Random.Default)
             }
             val durationSamples = (sampleRate * 0.55f).toInt()
-            val minBuf = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(2048)
+            val minBuf = runCatching {
+                AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
+            }.getOrDefault(2048).coerceAtLeast(2048)
 
             val track = runCatching {
                 AudioTrack.Builder()
@@ -273,17 +294,32 @@ class GuitarAudioEngine {
         }.start()
     }
 
-    fun start(onEventChanged: (barIndex: Int, eventIndex: Int) -> Unit) {
-        if (isLoopRunning) return
+    override fun start(
+        startBarIndex: Int,
+        startEventIndex: Int,
+        onEventChanged: (barIndex: Int, eventIndex: Int) -> Unit
+    ) {
+        eventCallback = onEventChanged
+        if (isLoopRunning) {
+            pendingSeek = startBarIndex.coerceAtLeast(0) to startEventIndex.coerceAtLeast(0)
+            return
+        }
+        val previousThread = audioThread
+        pendingSeek = null
         isLoopRunning = true
 
         audioThread = Thread {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            val minBuf = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(2048)
+            runCatching { previousThread?.join(250) }
+            if (!isLoopRunning) return@Thread
+
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+            val minBuf = runCatching {
+                AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
+            }.getOrDefault(2048).coerceAtLeast(2048)
 
             val track = runCatching {
                 AudioTrack.Builder()
@@ -307,7 +343,7 @@ class GuitarAudioEngine {
 
             if (track == null) {
                 isLoopRunning = false
-                onEventChanged(-1, -1)
+                eventCallback?.invoke(-1, -1)
                 return@Thread
             }
 
@@ -315,11 +351,12 @@ class GuitarAudioEngine {
                 track.play()
                 val chunkSize = 512
                 val pcm = ShortArray(chunkSize)
-                var barIdx = 0
-                var eventIdx = 0
+                var barIdx = startBarIndex.coerceAtLeast(0)
+                var eventIdx = startEventIndex.coerceAtLeast(0)
                 var samplesUntilNextEvent = 0
                 var samplesUntilNextClick = 0
                 var clickBeatIdx = 0
+                var isFirstStartEvent = true
                 var toneLp = 0f
                 val rng = Random.Default
 
@@ -329,6 +366,21 @@ class GuitarAudioEngine {
                     if (bars.isEmpty()) {
                         Thread.sleep(20)
                         continue
+                    }
+
+                    val jump = pendingSeek
+                    if (jump != null) {
+                        pendingSeek = null
+                        val safeBar = jump.first.coerceIn(0, bars.lastIndex)
+                        val evSize = bars[safeBar].events.size
+                        val safeEv = if (evSize > 0) jump.second.coerceIn(0, evSize - 1) else 0
+                        barIdx = safeBar
+                        eventIdx = safeEv
+                        samplesUntilNextEvent = 0
+                        samplesUntilNextClick = 0
+                        clickBeatIdx = 0
+                        isFirstStartEvent = true
+                        voices.forEach { it.active = false }
                     }
 
                     synchronized(pendingPreviewLock) {
@@ -347,7 +399,7 @@ class GuitarAudioEngine {
                                     eventIdx = 0
                                 }
                                 val event = curBar.events[eventIdx]
-                                onEventChanged(barIdx, eventIdx)
+                                eventCallback?.invoke(barIdx, eventIdx)
 
                                 val eventSec = (event.duration.quarterMultiplier * (60.0 / snap.bpm.coerceIn(50, 300))).toFloat()
                                 event.notes.forEach { (stringIdx, tabNote) ->
@@ -362,7 +414,28 @@ class GuitarAudioEngine {
                                     }
                                 }
 
-                                if (eventIdx == 0) {
+                                if (isFirstStartEvent) {
+                                    isFirstStartEvent = false
+                                    if (eventIdx == 0) {
+                                        samplesUntilNextClick = 0
+                                        clickBeatIdx = 0
+                                    } else {
+                                        val startTicksOffset = curBar.events.take(eventIdx).sumOf { it.duration.ticks }
+                                        val beatTicks = curBar.timeSignature.ticksPerBeat.coerceAtLeast(1)
+                                        val numBeats = curBar.timeSignature.numerator.coerceAtLeast(1)
+                                        val ticksIntoBeat = startTicksOffset % beatTicks
+                                        val currentBeatIndex = (startTicksOffset / beatTicks) % numBeats
+                                        if (ticksIntoBeat == 0) {
+                                            samplesUntilNextClick = 0
+                                            clickBeatIdx = currentBeatIndex
+                                        } else {
+                                            val ticksUntilNextBeat = beatTicks - ticksIntoBeat
+                                            val secUntilNextBeat = (ticksUntilNextBeat / 24.0) * (60.0 / snap.bpm.coerceIn(50, 300))
+                                            samplesUntilNextClick = (sampleRate * secUntilNextBeat).roundToInt().coerceAtLeast(1)
+                                            clickBeatIdx = (currentBeatIndex + 1) % numBeats
+                                        }
+                                    }
+                                } else if (eventIdx == 0) {
                                     samplesUntilNextClick = 0
                                     clickBeatIdx = 0
                                 }
@@ -419,14 +492,16 @@ class GuitarAudioEngine {
                     track.release()
                 }
                 voices.forEach { it.active = false }
-                onEventChanged(-1, -1)
+                if (!isLoopRunning) {
+                    eventCallback?.invoke(-1, -1)
+                }
             }
         }.also { it.start() }
     }
 
-    fun stop() {
+    override fun stop() {
         isLoopRunning = false
-        audioThread = null
+        pendingSeek = null
     }
 
     private fun triggerStringNote(

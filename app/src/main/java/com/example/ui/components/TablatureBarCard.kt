@@ -81,6 +81,7 @@ fun TablatureBarCard(
     selectedStringIndex: Int,
     selectedEventRange: IntRange? = null,
     playingEventIndex: Int,
+    isPlayingBar: Boolean = playingEventIndex >= 0,
     canDeleteBar: Boolean,
     onTimeSignatureChange: (TimeSignature) -> Unit,
     onGridModeChange: (BarGridMode) -> Unit,
@@ -101,7 +102,10 @@ fun TablatureBarCard(
             .fillMaxWidth()
             .testTag("bar_card_$barIndex")
             .background(PaperSurface)
-            .sketchyBorder(doubleStroke = true)
+            .sketchyBorder(
+                strokeColor = if (isPlayingBar) AccentRust else InkBlack,
+                doubleStroke = true
+            )
             .padding(10.dp)
     ) {
         // Bar Header Row: Такт N, Time Signature, Triplet Grid Selector, Delete Note, Clear Bar, Delete Bar
@@ -113,7 +117,7 @@ fun TablatureBarCard(
             Text(
                 text = strings.barTitle(barIndex + 1),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = InkBlack
+                color = if (isPlayingBar) AccentRust else InkBlack
             )
 
             SketchyDropdownBox(
@@ -1170,3 +1174,4 @@ private fun DrawScope.drawRestSymbol(duration: NoteDuration, center: Offset, col
         )
     }
 }
+
